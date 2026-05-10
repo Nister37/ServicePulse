@@ -1,9 +1,13 @@
 package be.kdg.servicepulse.business.domain;
 
 import jakarta.persistence.*;
+import lombok.Getter;
+import lombok.Setter;
 
 import java.time.LocalDateTime;
 
+@Getter
+@Setter
 @Entity
 public class CheckResult {
     @Id
@@ -29,59 +33,4 @@ public class CheckResult {
         }
     }
 
-    public Long getId() {
-        return id;
-    }
-
-    public void setId(Long id) {
-        this.id = id;
-    }
-
-    public MonitoredTarget getTarget() {
-        return target;
-    }
-
-    public void setTarget(MonitoredTarget target) {
-        this.target = target;
-    }
-
-    public Integer getActualStatusCode() {
-        return actualStatusCode;
-    }
-
-    public void setActualStatusCode(Integer actualStatusCode) {
-        this.actualStatusCode = actualStatusCode;
-    }
-
-    public Long getResponseTimeMs() {
-        return responseTimeMs;
-    }
-
-    public void setResponseTimeMs(Long responseTimeMs) {
-        this.responseTimeMs = responseTimeMs;
-    }
-
-    public Boolean getSuccess() {
-        return success;
-    }
-
-    public void setSuccess(Boolean success) {
-        this.success = success;
-    }
-
-    public String getErrorMessage() {
-        return errorMessage;
-    }
-
-    public void setErrorMessage(String errorMessage) {
-        this.errorMessage = errorMessage;
-    }
-
-    public LocalDateTime getCheckedAt() {
-        return checkedAt;
-    }
-
-    public void setCheckedAt(LocalDateTime checkedAt) {
-        this.checkedAt = checkedAt;
-    }
 }

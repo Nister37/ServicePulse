@@ -9,7 +9,11 @@ import jakarta.validation.constraints.Pattern;
 import java.time.LocalDateTime;
 
 import be.kdg.servicepulse.business.enum.TargetType;
+import lombok.Getter;
+import lombok.Setter;
 
+@Getter
+@Setter
 @Entity
 public class MonitoredTarget {
     @Id
@@ -41,59 +45,4 @@ public class MonitoredTarget {
         }
     }
 
-    public Long getId() {
-        return id;
-    }
-
-    public void setId(Long id) {
-        this.id = id;
-    }
-
-    public String getName() {
-        return name;
-    }
-
-    public void setName(String name) {
-        this.name = name;
-    }
-
-    public String getUrl() {
-        return url;
-    }
-
-    public void setUrl(String url) {
-        this.url = url;
-    }
-
-    public TargetType getTargetType() {
-        return targetType;
-    }
-
-    public void setTargetType(TargetType targetType) {
-        this.targetType = targetType;
-    }
-
-    public Integer getExpectedStatusCode() {
-        return expectedStatusCode;
-    }
-
-    public void setExpectedStatusCode(Integer expectedStatusCode) {
-        this.expectedStatusCode = expectedStatusCode;
-    }
-
-    public String getDescription() {
-        return description;
-    }
-
-    public void setDescription(String description) {
-        this.description = description;
-    }
-
-    public LocalDateTime getCreatedAt() {
-        return createdAt;
-    }
-
-    public void setCreatedAt(LocalDateTime createdAt) {
-        this.createdAt = createdAt;
-    }
 }
