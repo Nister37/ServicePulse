@@ -9,6 +9,7 @@ import org.springframework.http.client.SimpleClientHttpRequestFactory;
 import org.springframework.web.client.ResourceAccessException;
 import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
+import org.springframework.http.client.ClientHttpResponse;
 
 import java.time.Duration;
 import java.util.List;
@@ -39,8 +40,7 @@ public class CheckService {
         try {
             ResponseEntity<Void> response = restClient.get()
                     .uri(target.getUrl())
-                    .retrieve()
-                    .toBodilessEntity();
+                    .exchange((request, clientResponse) -> toResponseEntity(clientResponse));
 
             int actualStatus = response.getStatusCode().value();
             long elapsed = System.currentTimeMillis() - start;
@@ -49,16 +49,24 @@ public class CheckService {
             result.setResponseTimeMs(elapsed);
             result.setSuccess(actualStatus == target.getExpectedStatusCode());
         } catch (ResourceAccessException ex) {
+            long elapsed = System.currentTimeMillis() - start;
+            result.setResponseTimeMs(elapsed);
             result.setSuccess(false);
             result.setErrorMessage(ex.getMostSpecificCause() != null
                     ? ex.getMostSpecificCause().getMessage()
                     : ex.getMessage());
         } catch (RestClientException ex) {
+            long elapsed = System.currentTimeMillis() - start;
+            result.setResponseTimeMs(elapsed);
             result.setSuccess(false);
             result.setErrorMessage(ex.getMessage());
         }
 
         return checkResultRepository.save(result);
+    }
+
+    private ResponseEntity<Void> toResponseEntity(ClientHttpResponse clientResponse) {
+        return ResponseEntity.status(clientResponse.getStatusCode()).build();
     }
 
     public List<CheckResult> checkAllTargets() {
