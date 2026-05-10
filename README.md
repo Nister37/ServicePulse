@@ -37,3 +37,30 @@ Simple Spring Boot application for monitoring HTTP targets (services/links) with
 - `pr_servicepulse_db` - PostgreSQL
 - `pr_adminer` - Adminer
 - `pr_caddy` - reverse proxy
+
+## Entity Diagram (Mermaid)
+
+```mermaid
+erDiagram
+    MONITORED_TARGET ||--o{ CHECK_RESULT : has
+
+    MONITORED_TARGET {
+        bigint id PK
+        string name
+        string url
+        string target_type
+        int expected_status_code
+        string description
+        datetime created_at
+    }
+
+    CHECK_RESULT {
+        bigint id PK
+        bigint target_id FK
+        int actual_status_code
+        bigint response_time_ms
+        boolean success
+        string error_message
+        datetime checked_at
+    }
+```
