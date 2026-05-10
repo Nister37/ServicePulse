@@ -1,0 +1,82 @@
+package be.kdg.servicepulse.business.services;
+
+import be.kdg.servicepulse.business.domain.CheckResult;
+import be.kdg.servicepulse.business.domain.MonitoredTarget;
+import be.kdg.servicepulse.repository.CheckResultRepository;
+import org.springframework.http.ResponseEntity;
+import org.springframework.stereotype.Service;
+import org.springframework.http.client.SimpleClientHttpRequestFactory;
+import org.springframework.web.client.ResourceAccessException;
+import org.springframework.web.client.RestClient;
+import org.springframework.web.client.RestClientException;
+import org.springframework.http.client.ClientHttpResponse;
+
+import java.time.Duration;
+import java.util.List;
+
+@Service
+public class CheckService {
+    private final CheckResultRepository checkResultRepository;
+    private final MonitoredTargetService monitoredTargetService;
+    private final RestClient restClient;
+
+    public CheckService(CheckResultRepository checkResultRepository, MonitoredTargetService monitoredTargetService) {
+        this.checkResultRepository = checkResultRepository;
+        this.monitoredTargetService = monitoredTargetService;
+        SimpleClientHttpRequestFactory requestFactory = new SimpleClientHttpRequestFactory();
+        requestFactory.setConnectTimeout((int) Duration.ofSeconds(5).toMillis());
+        requestFactory.setReadTimeout((int) Duration.ofSeconds(5).toMillis());
+        this.restClient = RestClient.builder()
+                .requestFactory(requestFactory)
+                .build();
+    }
+
+    public CheckResult checkTarget(Long targetId) {
+        MonitoredTarget target = monitoredTargetService.findById(targetId);
+        CheckResult result = new CheckResult();
+        result.setTarget(target);
+
+        long start = System.currentTimeMillis();
+        try {
+            ResponseEntity<Void> response = restClient.get()
+                    .uri(target.getUrl())
+                    .exchange((request, clientResponse) -> toResponseEntity(clientResponse));
+
+            int actualStatus = response.getStatusCode().value();
+            long elapsed = System.currentTimeMillis() - start;
+
+            result.setActualStatusCode(actualStatus);
+            result.setResponseTimeMs(elapsed);
+            result.setSuccess(actualStatus == target.getExpectedStatusCode());
+        } catch (ResourceAccessException ex) {
+            long elapsed = System.currentTimeMillis() - start;
+            result.setResponseTimeMs(elapsed);
+            result.setSuccess(false);
+            result.setErrorMessage(ex.getMostSpecificCause() != null
+                    ? ex.getMostSpecificCause().getMessage()
+                    : ex.getMessage());
+        } catch (RestClientException ex) {
+            long elapsed = System.currentTimeMillis() - start;
+            result.setResponseTimeMs(elapsed);
+            result.setSuccess(false);
+            result.setErrorMessage(ex.getMessage());
+        }
+
+        return checkResultRepository.save(result);
+    }
+
+    private ResponseEntity<Void> toResponseEntity(ClientHttpResponse clientResponse) {
+        return ResponseEntity.status(clientResponse.getStatusCode()).build();
+    }
+
+    public List<CheckResult> checkAllTargets() {
+        return monitoredTargetService.findAll().stream()
+                .map(target -> checkTarget(target.getId()))
+                .toList();
+    }
+
+    public List<CheckResult> findResultsForTarget(Long targetId) {
+        MonitoredTarget target = monitoredTargetService.findById(targetId);
+        return checkResultRepository.findByTargetOrderByCheckedAtDesc(target);
+    }
+}
