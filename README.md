@@ -5,7 +5,6 @@ Simple Spring Boot application for monitoring HTTP targets (services/links) with
 ## Prerequisites
 
 - Java 21
-- Maven
 - Docker + Docker Compose
 
 ## Local Run (without Docker)
@@ -15,7 +14,8 @@ Simple Spring Boot application for monitoring HTTP targets (services/links) with
    - `SPRING_DATASOURCE_USERNAME`
    - `SPRING_DATASOURCE_PASSWORD`
 2. Run:
-   - `mvn spring-boot:run`
+   - Windows PowerShell: `.\mvnw.cmd spring-boot:run`
+   - Linux/macOS: `./mvnw spring-boot:run`
 3. Open:
    - `http://localhost:8080/`
    - `http://localhost:8080/api/health`
@@ -23,7 +23,8 @@ Simple Spring Boot application for monitoring HTTP targets (services/links) with
 ## Docker Compose Run
 
 1. Build the jar:
-   - `mvn clean package`
+   - Windows PowerShell: `.\mvnw.cmd clean package`
+   - Linux/macOS: `./mvnw clean package`
 2. Start stack:
    - `docker compose up --build`
 3. Open:
