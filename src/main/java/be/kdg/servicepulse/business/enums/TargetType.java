@@ -1,4 +1,4 @@
-package be.kdg.servicepulse.business.enum;
+package be.kdg.servicepulse.business;
 
 public enum TargetType {
     SERVICE,

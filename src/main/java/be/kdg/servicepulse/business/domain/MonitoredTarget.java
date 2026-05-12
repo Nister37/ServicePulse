@@ -1,5 +1,6 @@
 package be.kdg.servicepulse.business.domain;
 
+import be.kdg.servicepulse.business.TargetType;
 import jakarta.persistence.*;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -10,7 +11,7 @@ import java.time.LocalDateTime;
 import java.util.ArrayList;
 import java.util.List;
 
-import be.kdg.servicepulse.business.enum.TargetType;
+
 import lombok.Getter;
 import lombok.Setter;
 

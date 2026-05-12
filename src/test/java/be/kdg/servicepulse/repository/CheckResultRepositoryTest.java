@@ -1,8 +1,8 @@
 package be.kdg.servicepulse.repository;
 
+import be.kdg.servicepulse.business.TargetType;
 import be.kdg.servicepulse.business.domain.CheckResult;
 import be.kdg.servicepulse.business.domain.MonitoredTarget;
-import be.kdg.servicepulse.business.enum.TargetType;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;

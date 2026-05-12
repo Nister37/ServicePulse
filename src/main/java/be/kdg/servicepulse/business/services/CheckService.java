@@ -11,6 +11,7 @@ import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 import org.springframework.http.client.ClientHttpResponse;
 
+import java.io.IOException;
 import java.time.Duration;
 import java.util.List;
 
@@ -65,7 +66,7 @@ public class CheckService {
         return checkResultRepository.save(result);
     }
 
-    private ResponseEntity<Void> toResponseEntity(ClientHttpResponse clientResponse) {
+    private ResponseEntity<Void> toResponseEntity(ClientHttpResponse clientResponse) throws IOException {
         return ResponseEntity.status(clientResponse.getStatusCode()).build();
     }
 
