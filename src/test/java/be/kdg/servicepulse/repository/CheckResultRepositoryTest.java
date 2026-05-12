@@ -1,6 +1,6 @@
 package be.kdg.servicepulse.repository;
 
-import be.kdg.servicepulse.business.TargetType;
+import be.kdg.servicepulse.business.enums.TargetType;
 import be.kdg.servicepulse.business.domain.CheckResult;
 import be.kdg.servicepulse.business.domain.MonitoredTarget;
 import org.junit.jupiter.api.Test;

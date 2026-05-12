@@ -1,6 +1,6 @@
 package be.kdg.servicepulse.business.domain;
 
-import be.kdg.servicepulse.business.TargetType;
+import be.kdg.servicepulse.business.enums.TargetType;
 import jakarta.persistence.*;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
