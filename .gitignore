@@ -1,3 +1,12 @@
 target
 .idea
 .mvn
+
+# Caddy certificate data — contains private keys; include in submission zip but not in git
+caddy/data/*
+!caddy/data/.gitkeep
+
+# Local environment variables — committed intentionally for this assignment
+# but excluded from public repos by convention
+# .env
+

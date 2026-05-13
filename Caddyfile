@@ -1,7 +1,7 @@
-:80 {
+pawel-ryfiak.infrastructure3.com {
     reverse_proxy pr_servicepulse_app:8080
 }
 
-adminer.localhost:80 {
+adminer.pawel-ryfiak.infrastructure3.com {
     reverse_proxy pr_adminer:8080
 }

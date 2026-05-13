@@ -4,21 +4,28 @@ services:
     container_name: pr_caddy
     ports:
       - "80:80"
+      - "443:443"
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./caddy/data:/data
+      - ./caddy/config:/config
     depends_on:
       - pr_servicepulse_app
       - pr_adminer
+    networks:
+      - pr_network
 
   pr_servicepulse_app:
     build: .
     container_name: pr_servicepulse_app
     environment:
-      SPRING_DATASOURCE_URL: jdbc:postgresql://pr_servicepulse_db:5432/servicepulse
-      SPRING_DATASOURCE_USERNAME: servicepulse
-      SPRING_DATASOURCE_PASSWORD: servicepulse_password
+      SPRING_DATASOURCE_URL: ${SPRING_DATASOURCE_URL}
+      SPRING_DATASOURCE_USERNAME: ${SPRING_DATASOURCE_USERNAME}
+      SPRING_DATASOURCE_PASSWORD: ${SPRING_DATASOURCE_PASSWORD}
     depends_on:
       - pr_servicepulse_db
+    networks:
+      - pr_network
 
   pr_servicepulse_db:
     image: postgres:16
@@ -26,17 +33,25 @@ services:
     ports:
       - "5433:5432"
     environment:
-      POSTGRES_DB: servicepulse
-      POSTGRES_USER: servicepulse
-      POSTGRES_PASSWORD: servicepulse_password
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     volumes:
-      - servicepulse_db_data:/var/lib/postgresql/data
+      - pr_servicepulse_db_data:/var/lib/postgresql/data
+    networks:
+      - pr_network
 
   pr_adminer:
     image: adminer:latest
     container_name: pr_adminer
     depends_on:
       - pr_servicepulse_db
+    networks:
+      - pr_network
+
+networks:
+  pr_network:
+    name: pr_network
 
 volumes:
-  servicepulse_db_data:
+  pr_servicepulse_db_data:
