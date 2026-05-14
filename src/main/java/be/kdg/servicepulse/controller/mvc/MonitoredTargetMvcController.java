@@ -1,7 +1,8 @@
 package be.kdg.servicepulse.controller.mvc;
 
+import be.kdg.servicepulse.business.enums.TargetType;
 import be.kdg.servicepulse.business.domain.MonitoredTarget;
-import be.kdg.servicepulse.business.enum.TargetType;
+
 import be.kdg.servicepulse.business.services.CheckService;
 import be.kdg.servicepulse.business.services.MonitoredTargetService;
 import jakarta.validation.Valid;

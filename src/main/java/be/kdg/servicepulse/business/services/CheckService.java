@@ -3,6 +3,7 @@ package be.kdg.servicepulse.business.services;
 import be.kdg.servicepulse.business.domain.CheckResult;
 import be.kdg.servicepulse.business.domain.MonitoredTarget;
 import be.kdg.servicepulse.repository.CheckResultRepository;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
@@ -11,6 +12,7 @@ import org.springframework.web.client.RestClient;
 import org.springframework.web.client.RestClientException;
 import org.springframework.http.client.ClientHttpResponse;
 
+import java.io.IOException;
 import java.time.Duration;
 import java.util.List;
 
@@ -20,6 +22,7 @@ public class CheckService {
     private final MonitoredTargetService monitoredTargetService;
     private final RestClient restClient;
 
+    @Autowired
     public CheckService(CheckResultRepository checkResultRepository, MonitoredTargetService monitoredTargetService) {
         this.checkResultRepository = checkResultRepository;
         this.monitoredTargetService = monitoredTargetService;
@@ -29,6 +32,13 @@ public class CheckService {
         this.restClient = RestClient.builder()
                 .requestFactory(requestFactory)
                 .build();
+    }
+
+    // Package-private constructor used in unit tests to inject a mock RestClient
+    CheckService(CheckResultRepository checkResultRepository, MonitoredTargetService monitoredTargetService, RestClient restClient) {
+        this.checkResultRepository = checkResultRepository;
+        this.monitoredTargetService = monitoredTargetService;
+        this.restClient = restClient;
     }
 
     public CheckResult checkTarget(Long targetId) {
@@ -65,7 +75,7 @@ public class CheckService {
         return checkResultRepository.save(result);
     }
 
-    private ResponseEntity<Void> toResponseEntity(ClientHttpResponse clientResponse) {
+    private ResponseEntity<Void> toResponseEntity(ClientHttpResponse clientResponse) throws IOException {
         return ResponseEntity.status(clientResponse.getStatusCode()).build();
     }
 

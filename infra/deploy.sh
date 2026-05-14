@@ -1,0 +1,301 @@
+#!/usr/bin/env bash
+# infra/deploy.sh — Provision a GCP VM and deploy the ServicePulse Docker Compose stack.
+#
+# What this script does:
+#   1. Creates a firewall rule allowing ports 80 and 443 (idempotent).
+#   2. Creates an e2-micro VM on Ubuntu 24.04 LTS (idempotent).
+#   3. Installs Docker on the VM.
+#   4. Uploads the project and starts the Docker Compose stack.
+#   5. Waits for Caddy to obtain the TLS certificate via HTTP-01 challenge.
+#   6. Downloads the certificate data back for local evaluation.
+#
+# Usage:
+#   export GCP_PROJECT_ID=your-project-id
+#   ./infra/deploy.sh
+#
+# Required environment variables:
+#   GCP_PROJECT_ID   -- GCP project ID (e.g. my-gcp-project-123)
+#
+# Optional environment variables (safe defaults provided):
+#   GCP_ZONE         -- default: us-central1-a
+#   VM_NAME          -- default: pr-servicepulse-vm
+
+set -euo pipefail
+
+# ---- Configuration -----------------------------------------------------------
+
+GCP_PROJECT_ID="${GCP_PROJECT_ID:?Error: GCP_PROJECT_ID is required. Export it before running this script.}"
+GCP_ZONE="${GCP_ZONE:-europe-west1-b}"
+VM_NAME="${VM_NAME:-pr-servicepulse-vm}"
+MACHINE_TYPE="e2-micro"
+IMAGE_FAMILY="ubuntu-2404-lts-amd64"
+IMAGE_PROJECT="ubuntu-os-cloud"
+DISK_SIZE="10GB"
+FIREWALL_RULE="pr-allow-http-https"
+NETWORK_TAG="pr-http-https"
+
+# Resolve project root relative to this script's location (infra/../)
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROJECT_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+PROJECT_FOLDER="$(basename "${PROJECT_ROOT}")"
+REMOTE_APP_DIR="~/${PROJECT_FOLDER}"
+
+# ---- Output helpers ----------------------------------------------------------
+
+GREEN='\033[0;32m'
+YELLOW='\033[1;33m'
+RED='\033[0;31m'
+CYAN='\033[0;36m'
+NC='\033[0m'
+
+step() { echo -e "\n${CYAN}[STEP] $*${NC}"; }
+ok()   { echo -e "${GREEN}[OK]   $*${NC}"; }
+warn() { echo -e "${YELLOW}[WARN] $*${NC}"; }
+err()  { echo -e "${RED}[ERR]  $*${NC}" >&2; exit 1; }
+
+# ---- Step functions ----------------------------------------------------------
+
+check_prerequisites() {
+    step "Checking prerequisites"
+    command -v gcloud &>/dev/null \
+        || err "gcloud CLI not found. Install: https://cloud.google.com/sdk/docs/install"
+    gcloud auth print-access-token &>/dev/null \
+        || err "Not authenticated. Run: gcloud auth login"
+    ok "gcloud is installed and authenticated"
+}
+
+configure_project() {
+    step "Setting GCP project to '${GCP_PROJECT_ID}'"
+    gcloud config set project "${GCP_PROJECT_ID}" --quiet
+    # Enable Compute Engine API -- safe to call if already enabled
+    gcloud services enable compute.googleapis.com --quiet
+    ok "Project configured"
+}
+
+create_firewall_rule() {
+    step "Firewall rule '${FIREWALL_RULE}'"
+    if gcloud compute firewall-rules describe "${FIREWALL_RULE}" --quiet &>/dev/null; then
+        warn "Firewall rule already exists -- skipping"
+    else
+        gcloud compute firewall-rules create "${FIREWALL_RULE}" \
+            --allow tcp:80,tcp:443 \
+            --target-tags "${NETWORK_TAG}" \
+            --description "Allow HTTP and HTTPS traffic for ServicePulse" \
+            --quiet
+        ok "Firewall rule created"
+    fi
+}
+
+create_vm() {
+    step "VM '${VM_NAME}'"
+    if gcloud compute instances describe "${VM_NAME}" --zone="${GCP_ZONE}" --quiet &>/dev/null; then
+        warn "VM already exists -- skipping creation"
+    else
+        gcloud compute instances create "${VM_NAME}" \
+            --zone="${GCP_ZONE}" \
+            --machine-type="${MACHINE_TYPE}" \
+            --image-family="${IMAGE_FAMILY}" \
+            --image-project="${IMAGE_PROJECT}" \
+            --boot-disk-size="${DISK_SIZE}" \
+            --tags="${NETWORK_TAG}" \
+            --quiet
+        ok "VM created"
+
+        step "Waiting for VM SSH to become available"
+        local retries=18
+        until gcloud compute ssh "${VM_NAME}" \
+                --zone="${GCP_ZONE}" \
+                --command="echo ready" \
+                --quiet &>/dev/null; do
+            retries=$((retries - 1))
+            [[ ${retries} -eq 0 ]] && err "VM did not accept SSH within 90 seconds"
+            echo "  Waiting... (${retries} retries left)"
+            sleep 5
+        done
+        ok "VM is reachable via SSH"
+    fi
+}
+
+install_docker() {
+    step "Installing Docker on VM"
+    gcloud compute ssh "${VM_NAME}" --zone="${GCP_ZONE}" --quiet --command="
+        set -e
+        if command -v docker &>/dev/null; then
+            echo 'Docker already installed -- skipping'
+        else
+            echo 'Installing Docker via get.docker.com...'
+            curl -fsSL https://get.docker.com | sh
+            sudo usermod -aG docker \"\$USER\"
+            echo 'Docker installed'
+        fi
+    "
+    ok "Docker is ready"
+}
+
+upload_project() {
+    step "Packaging and uploading project files"
+
+    local archive="/tmp/servicepulse-deploy.tar.gz"
+
+    # Exclude git history, build output, IDE files, and local notes from the archive
+    tar \
+        --exclude='.git' \
+        --exclude='target' \
+        --exclude='.idea' \
+        --exclude='notes' \
+        -czf "${archive}" \
+        -C "$(dirname "${PROJECT_ROOT}")" \
+        "${PROJECT_FOLDER}"
+
+    # Empty remote path defaults to home directory -- pscp.exe does not expand ~/
+    gcloud compute scp "${archive}" "${VM_NAME}:" --zone="${GCP_ZONE}" --quiet
+
+    gcloud compute ssh "${VM_NAME}" --zone="${GCP_ZONE}" --quiet --command="
+        set -e
+        # sudo required because caddy/data and caddy/config are owned by root after docker compose ran
+        sudo rm -rf ${REMOTE_APP_DIR}
+        tar -xzf ~/servicepulse-deploy.tar.gz -C ~/
+        rm ~/servicepulse-deploy.tar.gz
+        echo 'Project ready at ${REMOTE_APP_DIR}'
+    "
+
+    # Write .env directly on the VM to avoid CRLF or missing-file issues on Windows
+    gcloud compute ssh "${VM_NAME}" --zone="${GCP_ZONE}" --quiet --command="
+        cat > ${REMOTE_APP_DIR}/.env << 'EOF'
+SPRING_DATASOURCE_URL=jdbc:postgresql://pr_servicepulse_db:5432/servicepulse
+SPRING_DATASOURCE_USERNAME=servicepulse
+SPRING_DATASOURCE_PASSWORD=servicepulse_password
+POSTGRES_DB=servicepulse
+POSTGRES_USER=servicepulse
+POSTGRES_PASSWORD=servicepulse_password
+EOF
+    "
+
+    rm -f "${archive}"
+    ok "Project uploaded"
+}
+
+deploy_stack() {
+    step "Starting Docker Compose stack"
+    gcloud compute ssh "${VM_NAME}" --zone="${GCP_ZONE}" --quiet --command="
+        set -e
+        cd ${REMOTE_APP_DIR}
+        # Bring down first to ensure Caddy reloads the new Caddyfile and clears stale ACME state
+        sudo docker compose down --remove-orphans || true
+        sudo docker compose up --build -d
+    "
+    ok "Stack is running"
+}
+
+wait_for_cert() {
+    step "Waiting for Caddy to obtain TLS certificate (max 2 minutes)"
+
+    local attempts=24
+    while [[ ${attempts} -gt 0 ]]; do
+        local caddy_log
+        caddy_log=$(gcloud compute ssh "${VM_NAME}" --zone="${GCP_ZONE}" --quiet \
+            --command="sudo docker logs pr_caddy 2>&1 | tail -40" 2>/dev/null || true)
+
+        if echo "${caddy_log}" | grep -qi "certificate obtained\|serving certificate"; then
+            ok "TLS certificate obtained"
+            return 0
+        fi
+
+        # Surface DNS errors early so the user can act
+        if echo "${caddy_log}" | grep -qi "acme.*error\|challenge.*failed\|no such host"; then
+            warn "Caddy reported an error -- verify both DNS records point to the VM IP, not 127.0.0.1"
+            echo "${caddy_log}" | grep -i "error\|failed\|no such host" | tail -5
+        fi
+
+        attempts=$((attempts - 1))
+        echo "  Waiting... (${attempts} retries left)"
+        sleep 5
+    done
+
+    warn "Certificate not confirmed within 2 minutes."
+    warn "Run 'sudo docker logs pr_caddy' on the VM to investigate."
+    warn "Both DNS records must point to the VM external IP, not 127.0.0.1."
+}
+
+fetch_cert_data() {
+    step "Downloading Caddy certificate data to ./caddy/"
+
+    # Resolve remote home -- pscp.exe does not expand ~/
+    local remote_home
+    remote_home=$(gcloud compute ssh "${VM_NAME}" --zone="${GCP_ZONE}" --quiet \
+        --command="echo \$HOME")
+
+    # caddy/data is written by the Docker daemon (root), so pscp cannot read it directly.
+    # Copy to a temp directory and fix ownership before downloading.
+    gcloud compute ssh "${VM_NAME}" --zone="${GCP_ZONE}" --quiet --command="
+        set -e
+        sudo cp -r ${remote_home}/${PROJECT_FOLDER}/caddy/data/caddy /tmp/caddy-cert-export
+        sudo chown -R \$USER:\$(id -gn) /tmp/caddy-cert-export
+    "
+
+    mkdir -p "${PROJECT_ROOT}/caddy/data"
+    gcloud compute scp --recurse \
+        "${VM_NAME}:/tmp/caddy-cert-export" \
+        "${PROJECT_ROOT}/caddy/data/" \
+        --zone="${GCP_ZONE}" --quiet
+
+    # Rename downloaded folder to match expected path caddy/data/caddy
+    mv "${PROJECT_ROOT}/caddy/data/caddy-cert-export" "${PROJECT_ROOT}/caddy/data/caddy" 2>/dev/null || true
+
+    # Remove temp copy from VM
+    gcloud compute ssh "${VM_NAME}" --zone="${GCP_ZONE}" --quiet \
+        --command="rm -rf /tmp/caddy-cert-export"
+
+    ok "Certificate data saved to ./caddy/data/caddy/"
+    echo
+    warn "Commit the cert data:"
+    echo "  git add -f caddy/data"
+    echo "  git commit -m 'chore: add TLS certificate data for local evaluation'"
+}
+
+print_summary() {
+    local external_ip
+    external_ip=$(gcloud compute instances describe "${VM_NAME}" \
+        --zone="${GCP_ZONE}" \
+        --format="get(networkInterfaces[0].accessConfigs[0].natIP)" \
+        --quiet)
+
+    echo
+    echo "-------------------------------------------------------"
+    echo " Deployment complete"
+    echo "-------------------------------------------------------"
+    echo " VM external IP : ${external_ip}"
+    echo " App            : https://pawel-ryfiak-infra3.mooo.com"
+    echo " Adminer        : https://adminer.pawel-ryfiak-infra3.mooo.com"
+    echo "-------------------------------------------------------"
+    echo
+    echo " Next steps:"
+    echo "  1. Verify the app is reachable at the URLs above."
+    echo "  2. Commit ./caddy/data/ (see instructions above)."
+    echo "  3. Point both FreeDNS records back to 127.0.0.1 for local evaluation."
+    echo "  4. Run ./infra/destroy.sh when the VM is no longer needed."
+}
+
+# ---- Main --------------------------------------------------------------------
+
+main() {
+    echo
+    echo "-------------------------------------------------------"
+    echo " ServicePulse -- GCP Deployment Script"
+    echo "-------------------------------------------------------"
+    echo
+
+    check_prerequisites
+    configure_project
+    create_firewall_rule
+    create_vm
+    install_docker
+    upload_project
+    deploy_stack
+    wait_for_cert
+    fetch_cert_data
+    print_summary
+}
+
+main "$@"
+
