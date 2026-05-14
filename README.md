@@ -1,67 +1,50 @@
-# ServicePulse Link Monitor
+# ServicePulse
 
-Simple Spring Boot application for monitoring HTTP targets (services/links) with PostgreSQL persistence, running in Docker Compose behind Caddy.
+Spring Boot application that monitors HTTP endpoints, stores check results, and displays a live dashboard — deployed with Docker Compose behind Caddy on GCP.
 
-## Prerequisites
+## Tech Stack
 
-- Java 21
-- Docker + Docker Compose
+| Component | Technology |
+|---|---|
+| Backend | Java 21, Spring Boot 3.3.5 |
+| Persistence | PostgreSQL 16, Spring Data JPA / Hibernate |
+| Templates | Thymeleaf (server-side rendering) |
+| Reverse proxy | Caddy 2.8 (automatic HTTPS via Let's Encrypt) |
+| Container runtime | Docker Compose |
+| Infrastructure | GCP Compute Engine (e2-micro, Ubuntu 24.04 LTS) |
 
-## Local Run (without Docker)
+## Quick Start (local)
 
-1. Start PostgreSQL and set env vars:
-   - `SPRING_DATASOURCE_URL`
-   - `SPRING_DATASOURCE_USERNAME`
-   - `SPRING_DATASOURCE_PASSWORD`
-2. Run:
-   - Windows PowerShell: `.\mvnw.cmd spring-boot:run`
-   - Linux/macOS: `./mvnw spring-boot:run`
-3. Open:
-   - `http://localhost:8080/`
-   - `http://localhost:8080/api/health`
+**Prerequisites:** Docker 24+, Docker Compose v2.
 
-## Docker Compose Run
-
-1. Build the jar:
-   - Windows PowerShell: `.\mvnw.cmd clean package`
-   - Linux/macOS: `./mvnw clean package`
-2. Start stack:
-   - `docker compose up --build`
-3. Open:
-   - App: `http://localhost/`
-   - API health: `http://localhost/api/health`
-   - Adminer: `http://adminer.localhost/`
-
-## Compose Services
-
-- `pr_servicepulse_app` - Spring Boot app
-- `pr_servicepulse_db` - PostgreSQL
-- `pr_adminer` - Adminer
-- `pr_caddy` - reverse proxy
-
-## Entity Diagram (Mermaid)
-
-```mermaid
-erDiagram
-    MONITORED_TARGET ||--o{ CHECK_RESULT : has
-
-    MONITORED_TARGET {
-        bigint id PK
-        string name
-        string url
-        string target_type
-        int expected_status_code
-        string description
-        datetime created_at
-    }
-
-    CHECK_RESULT {
-        bigint id PK
-        bigint target_id FK
-        int actual_status_code
-        bigint response_time_ms
-        boolean success
-        string error_message
-        datetime checked_at
-    }
+```bash
+git clone <repo-url>
+cd pawel-ryfiak
+docker compose up --build
 ```
+
+| URL | Description |
+|---|---|
+| `https://pawel-ryfiak-infra3.mooo.com/` | Dashboard |
+| `https://pawel-ryfiak-infra3.mooo.com/api/health` | Health endpoint |
+| `https://adminer.pawel-ryfiak-infra3.mooo.com/` | Adminer database browser |
+
+PostgreSQL is also reachable directly on `localhost:5433`.
+
+The app reads credentials from a `.env` file in the project root.
+Expected variables are documented in [doc/infrastructure.md](doc/infrastructure.md#environment-variables).
+
+## Live Deployment
+
+| URL | |
+|---|---|
+| `https://pawel-ryfiak-infra3.mooo.com` | Application |
+| `https://adminer.pawel-ryfiak-infra3.mooo.com` | Adminer |
+
+## Documentation
+
+| File | Contents |
+|---|---|
+| [`SETUP.md`](SETUP.md) | Full setup guide: FreeDNS, GCP provisioning, cert acquisition, local evaluation |
+| [`doc/infrastructure.md`](doc/infrastructure.md) | Architecture diagram, Docker Compose services, Caddy config, SSL/TLS, networking, volumes |
+| [`doc/application.md`](doc/application.md) | Application architecture, package structure, tech stack detail |

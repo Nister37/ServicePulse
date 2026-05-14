@@ -17,7 +17,7 @@ set -euo pipefail
 # ---- Configuration -----------------------------------------------------------
 
 GCP_PROJECT_ID="${GCP_PROJECT_ID:?Error: GCP_PROJECT_ID is required.}"
-GCP_ZONE="${GCP_ZONE:-us-central1-a}"
+GCP_ZONE="${GCP_ZONE:-europe-west1-b}"
 VM_NAME="${VM_NAME:-pr-servicepulse-vm}"
 FIREWALL_RULE="pr-allow-http-https"
 

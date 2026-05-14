@@ -25,7 +25,7 @@ set -euo pipefail
 # ---- Configuration -----------------------------------------------------------
 
 GCP_PROJECT_ID="${GCP_PROJECT_ID:?Error: GCP_PROJECT_ID is required. Export it before running this script.}"
-GCP_ZONE="${GCP_ZONE:-us-central1-a}"
+GCP_ZONE="${GCP_ZONE:-europe-west1-b}"
 VM_NAME="${VM_NAME:-pr-servicepulse-vm}"
 MACHINE_TYPE="e2-micro"
 IMAGE_FAMILY="ubuntu-2404-lts-amd64"
