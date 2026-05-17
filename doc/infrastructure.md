@@ -120,7 +120,7 @@ graph LR
     PKG -->|"COPY --from=builder"| JAR
 ```
 
-The `Dockerfile` uses two stages to produce a minimal, reproducible runtime image.
+Key Dockerfile structure:
 
 ```dockerfile
 # Stage 1 — build and test
@@ -202,7 +202,7 @@ sequenceDiagram
 
 **Local evaluation workflow:**
 
-Because Let's Encrypt certificates are domain-bound, the certificate obtained on GCP is fully valid for `pawel-ryfiak-infra3.mooo.com` regardless of where it is presented — including `localhost`. The `infra/deploy.sh` script downloads the certificate data from the VM to `./caddy/data/` after a successful deployment. When both DNS records are then pointed back to `127.0.0.1` and the local stack is started with `docker compose up`, Caddy loads the existing certificate from the bind-mounted `./caddy/data` directory and serves HTTPS locally without re-issuing.
+Because Let's Encrypt certificates are domain-bound, the certificate obtained on GCP is fully valid for `pawel-ryfiak-infra3.mooo.com` regardless of where it is presented — including `localhost`. The `infra/deploy.sh` script updates FreeDNS to the VM IP and downloads the certificate data from the VM to `./caddy/data/` after a successful deployment. When `infra/destroy.sh` points DNS back to `127.0.0.1` and the local stack is started with `docker compose up`, Caddy loads the existing certificate from the bind-mounted `./caddy/data` directory and serves HTTPS locally without re-issuing.
 
 ```mermaid
 graph LR
@@ -218,42 +218,26 @@ graph LR
 
 ---
 
-## FreeDNS Setup
+## DNS and FreeDNS
 
-FreeDNS (freedns.afraid.org) provides the `mooo.com` subdomain used by this project. Two A records are required: one for the application and one for Adminer.
+FreeDNS (freedns.afraid.org) provides the `mooo.com` subdomains used by this project. The operational setup steps and screenshots live in [SETUP.md](../SETUP.md#2-register-freedns-subdomains) so this document can stay focused on infrastructure behavior.
 
-![FreeDNS subdomain setup](freedns.gif)
+| Hostname | Record type | Local target | Deployment target |
+|---|---|---|---|
+| `pawel-ryfiak-infra3.mooo.com` | A | `127.0.0.1` | GCP VM public IP |
+| `adminer.pawel-ryfiak-infra3.mooo.com` | A | `127.0.0.1` | GCP VM public IP |
 
-**Step-by-step:**
+The deployment scripts update FreeDNS through the Dynamic DNS update URL. The token is copied from the FreeDNS **Dynamic DNS** page and supplied through `FREEDNS_UPDATE_TOKENS`; when multiple records have separate update URLs, the variable accepts comma- or space-separated tokens.
 
-1. Create a free account at [freedns.afraid.org](https://freedns.afraid.org).
-2. Navigate to **Subdomains** and select **Add**.
-3. Create the first A record:
-   - **Type:** A
-   - **Subdomain:** `pawel-ryfiak-infra3`
-   - **Domain:** `mooo.com`
-   - **Destination:** GCP VM external IP (obtain from `gcloud compute instances describe`)
-4. Create the second A record with the same IP:
-   - **Subdomain:** `adminer.pawel-ryfiak-infra3`
-   - **Domain:** `mooo.com`
-   - **Destination:** GCP VM external IP
-5. Run `infra/deploy.sh`. The script waits for Caddy to confirm certificate issuance, then copies the certificate data to `./caddy/data/`.
-6. After the deployment completes successfully, update both A records:
-   - **Destination:** `127.0.0.1`
-7. Run `docker compose up --build` locally. Caddy reads the downloaded certificate and serves HTTPS at `https://pawel-ryfiak-infra3.mooo.com` resolving to your local machine.
+Treat the FreeDNS dynamic update token as a DNS credential. Rotate it when it is exposed, shared, or no longer trusted, then replace the value supplied through `FREEDNS_UPDATE_TOKENS`. For public repos or long-lived deployments, prefer an environment variable over committing the token into the script.
 
-**Why switch back to `127.0.0.1`:** The certificate was already issued and is valid for the domain name. Pointing the DNS to `127.0.0.1` allows a local browser to reach the locally running stack at the production domain without the GCP VM needing to stay online.
+Pointing DNS back to `127.0.0.1` after certificate issuance allows a local browser to reach the local stack through the production hostnames while Caddy serves the certificate downloaded from GCP.
 
 ---
 
-## GCP Deployment
+## GCP Provisioning Scripts
 
-The deployment is fully automated by `infra/deploy.sh`. Run it from the project root:
-
-```bash
-export GCP_PROJECT_ID=your-gcp-project-id
-./infra/deploy.sh
-```
+GCP deployment is automated by `infra/deploy.sh`, and teardown is automated by `infra/destroy.sh`. Command-by-command usage lives in [SETUP.md](../SETUP.md#4-deploy-to-gcp); this section documents the script contract and infrastructure effects.
 
 Optional overrides:
 
@@ -262,6 +246,7 @@ Optional overrides:
 | `GCP_PROJECT_ID` | *(required)* | GCP project ID |
 | `GCP_ZONE` | `europe-west1-b` | Compute Engine zone (Belgium) |
 | `VM_NAME` | `pr-servicepulse-vm` | Name of the VM instance |
+| `FREEDNS_UPDATE_TOKENS` | configured in script | FreeDNS dynamic update token(s) copied from the Dynamic DNS page, comma or space separated |
 
 **What the script does, in order:**
 
@@ -269,23 +254,16 @@ Optional overrides:
 2. **Configure project** — sets the active GCP project and enables the Compute Engine API.
 3. **Create firewall rule** (`pr-allow-http-https`) — opens TCP ports 80 and 443 for inbound traffic. Skipped if the rule already exists.
 4. **Create VM** — provisions an `e2-micro` instance on Ubuntu 24.04 LTS with a 10 GB boot disk and the `pr-http-https` network tag. Skipped if the VM already exists. Waits for SSH to become available.
-5. **Install Docker** — runs `curl -fsSL https://get.docker.com | sh` on the VM. Skipped if Docker is already installed.
-6. **Upload project** — creates a `.tar.gz` archive of the project (excluding `.git`, `target`, `.idea`, and `notes`), uploads it via `gcloud compute scp`, and extracts it on the VM.
-7. **Write `.env`** — writes the database credentials directly on the VM to avoid Windows CRLF issues.
-8. **Start stack** — runs `sudo docker compose down --remove-orphans && sudo docker compose up --build -d` on the VM.
-9. **Wait for TLS certificate** — polls `docker logs pr_caddy` for confirmation that the certificate was obtained (max 2 minutes). Surfaces DNS errors early if the A records are not yet pointing to the VM IP.
-10. **Download certificate data** — copies `./caddy/data/caddy` from the VM to the local `./caddy/data/` directory, fixing file ownership before transfer.
-11. **Print summary** — outputs the VM's external IP and the live application URLs.
+5. **Update FreeDNS** — reads the VM public IP and calls the FreeDNS dynamic update URL.
+6. **Install Docker** — runs `curl -fsSL https://get.docker.com | sh` on the VM. Skipped if Docker is already installed.
+7. **Upload project** — creates a `.tar.gz` archive of the project (excluding `.git`, `target`, `.idea`, and `notes`), uploads it via `gcloud compute scp`, and extracts it on the VM.
+8. **Write `.env`** — writes the database credentials directly on the VM to avoid Windows CRLF issues.
+9. **Start stack** — runs `sudo docker compose down --remove-orphans && sudo docker compose up --build -d` on the VM.
+10. **Wait for TLS certificate** — polls `docker logs pr_caddy` for confirmation that the certificate was obtained (max 2 minutes). Surfaces DNS errors early if the A records are not yet pointing to the VM IP.
+11. **Download certificate data** — copies `./caddy/data/caddy` from the VM to the local `./caddy/data/` directory, fixing file ownership before transfer.
+12. **Print summary** — outputs the VM's external IP and the live application URLs.
 
-**Teardown:**
-
-```bash
-export GCP_PROJECT_ID=your-gcp-project-id
-./infra/destroy.sh                  # deletes the VM only
-./infra/destroy.sh --with-firewall  # deletes the VM and the firewall rule
-```
-
-Local `./caddy/data/` certificates are not touched by `destroy.sh`.
+`infra/destroy.sh` deletes the VM, optionally deletes the firewall rule with `--with-firewall`, points FreeDNS back to `127.0.0.1`, and leaves local `./caddy/data/` certificates untouched.
 
 ---
 
@@ -313,14 +291,7 @@ Run the application:
 
 The application is available at `http://localhost:8080/`.
 
-To run tests:
-
-```bash
-.\mvnw.cmd test       # Windows
-./mvnw test           # Linux / macOS
-```
-
-Tests use an in-memory H2 database (declared as a `test` scope dependency in `pom.xml`) and do not require a running PostgreSQL instance.
+Test commands are listed in [SETUP.md](../SETUP.md#7-running-tests). Tests use an in-memory H2 database and do not require a running PostgreSQL instance.
 
 
 

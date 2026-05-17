@@ -38,8 +38,6 @@ Copy the example environment file and fill in your credentials:
 cp .env.example .env
 ```
 
-The `.env` file is already populated with working defaults for local use. Edit it only if you need different database credentials. See [doc/infrastructure.md](doc/infrastructure.md#environment-variables) for a description of every variable.
-
 ---
 
 ## 2. Register FreeDNS Subdomains
@@ -54,7 +52,7 @@ Two A records are required. The domain `mooo.com` is a free shared domain availa
    - **Type:** `A`
    - **Subdomain:** `pawel-ryfiak-infra3`
    - **Domain:** `mooo.com`
-   - **Destination:** `127.0.0.1` (update to GCP IP before deploying)
+   - **Destination:** `127.0.0.1` (the deploy script updates this to the GCP IP)
 4. Create the second record with identical settings:
    - **Subdomain:** `adminer.pawel-ryfiak-infra3`
    - **Domain:** `mooo.com`
@@ -67,7 +65,7 @@ nslookup pawel-ryfiak-infra3.mooo.com
 nslookup adminer.pawel-ryfiak-infra3.mooo.com
 ```
 
-Both must resolve to the expected IP before proceeding.
+Both should resolve to `127.0.0.1` before local evaluation. The deploy script points the record at the VM during deployment.
 
 ---
 
@@ -85,7 +83,7 @@ docker compose up --build
 | `http://adminer.localhost/` | Adminer |
 | `localhost:5433` | PostgreSQL direct access |
 
-Once you have the certificate (step 5), switch DNS back to `127.0.0.1` and the HTTPS URLs will resolve locally.
+Once you have the certificate (step 5), run `infra/destroy.sh` to switch DNS back to `127.0.0.1` and the HTTPS URLs will resolve locally.
 
 ---
 
@@ -109,19 +107,21 @@ gcloud config set project YOUR_GCP_PROJECT_ID
 
 On Windows, `gcloud auth login` opens a browser window automatically.
 
-### 4.2 Update FreeDNS records to the GCP IP
+### 4.2 FreeDNS update
 
-The deploy script will create the VM and print its external IP partway through.
-If you do not know the IP yet:
+The deploy script creates or reuses the VM, reads its public IP with `gcloud`, and updates FreeDNS automatically before Caddy requests the TLS certificate.
 
-1. Run the deploy script — it will halt at "Waiting for cert" if DNS is wrong.
-2. Look up the IP it printed or run:
-   ```bash
-   gcloud compute instances describe pr-servicepulse-vm \
-     --zone=europe-west1-b \
-     --format="get(networkInterfaces[0].accessConfigs[0].natIP)"
-   ```
-3. Update both FreeDNS A records to that IP and verify with `nslookup`.
+The token comes from the FreeDNS **Dynamic DNS** page. Open **Dynamic DNS** from the left menu and copy the dynamic update URL for the record. The token is the value after `update.php?` and before any `&address=...` parameter.
+
+![FreeDNS Dynamic DNS token location](doc/DynamicDNS.gif)
+
+The default FreeDNS dynamic update token is already configured in the script. To override it, set one or more tokens before running deploy. Use comma- or space-separated values if the application and Adminer records have separate update URLs:
+
+```bash
+export FREEDNS_UPDATE_TOKENS=your-token
+```
+
+Treat this token like a password: anyone who has it can change the DNS target for that record. Rotate it in FreeDNS if it is exposed, shared, or no longer trusted, then update `FREEDNS_UPDATE_TOKENS` with the new token.
 
 ### 4.3 Run the deploy script
 
@@ -141,22 +141,16 @@ chmod +x infra/deploy.sh infra/destroy.sh
 ./infra/deploy.sh
 ```
 
-The script is fully idempotent — re-running it skips already-completed steps. What it does:
+The script is fully idempotent, so re-running it skips already-completed steps.
 
-1. Creates GCP firewall rule `pr-allow-http-https` (ports 80, 443)
-2. Creates VM `pr-servicepulse-vm` (e2-micro, Ubuntu 24.04 LTS)
-3. Installs Docker on the VM
-4. Archives and uploads the project
-5. Writes `.env` credentials on the VM
-6. Runs `docker compose up --build -d`
-7. Waits for Caddy to confirm TLS certificate issuance (max 2 minutes)
-8. Downloads `./caddy/data/` to your local machine
+It provisions or reuses the VM, points FreeDNS at the VM, starts the Docker Compose stack, waits for TLS, and downloads `./caddy/data/`. For the full script behavior, see [GCP provisioning scripts](doc/infrastructure.md#gcp-provisioning-scripts).
 
 Optional overrides:
 
 ```bash
 export GCP_ZONE=us-central1-a       # default: europe-west1-b (Belgium)
 export VM_NAME=my-custom-vm         # default: pr-servicepulse-vm
+export FREEDNS_UPDATE_TOKENS=token  # default: configured in infra/deploy.sh
 ```
 
 ### 4.4 Verify the live deployment
@@ -172,7 +166,7 @@ Open a browser and confirm both URLs are reachable over HTTPS:
 
 After the GCP deployment succeeds and the certificates have been downloaded:
 
-1. Update both FreeDNS A records back to `127.0.0.1`.
+1. Run `infra/destroy.sh`; it deletes the VM and points FreeDNS back to `127.0.0.1`.
 2. Wait for DNS propagation (usually under a minute for FreeDNS):
    ```bash
    nslookup pawel-ryfiak-infra3.mooo.com
@@ -198,7 +192,7 @@ export GCP_PROJECT_ID=your-gcp-project-id
 ./infra/destroy.sh --with-firewall  # deletes the VM and the firewall rule
 ```
 
-Local files and certificates are not touched.
+FreeDNS is reset to `127.0.0.1`. Local files and certificates are not touched.
 
 ---
 
@@ -220,14 +214,14 @@ Tests also run automatically inside the Docker build (stage 1 of the multi-stage
 
 ## Troubleshooting
 
-| Symptom | Likely cause | Fix |
-|---|---|---|
-| `ERR_NAME_NOT_RESOLVED` in browser | DNS record not updated or not propagated | Run `nslookup` to verify; update FreeDNS record and wait |
-| `ERR_SSL_PROTOCOL_ERROR` | Connecting to raw IP instead of domain | Use the domain URL, not the IP |
+| Symptom                                            | Likely cause | Fix |
+|----------------------------------------------------|---|---|
+| `ERR_NAME_NOT_RESOLVED` in browser                 | DNS record not updated or not propagated | Run `nslookup` to verify; update FreeDNS record and wait |
+| `ERR_SSL_PROTOCOL_ERROR`                           | Connecting to raw IP instead of domain | Use the domain URL, not the IP |
 | `certificate obtained` never appears in Caddy logs | Port 80 not reachable from internet | Verify GCP firewall rule `pr-allow-http-https` exists and both DNS records point to the VM IP |
-| `KATASTROFALNY: autoryzacja hasłem nie powiodła się` | Local PostgreSQL on port 5432 intercepting connections | Docker maps PostgreSQL to `5433`; ensure `SPRING_DATASOURCE_URL` uses port `5433` |
-| `Permission denied` on `caddy/data` | Docker writes files as root | The deploy script handles this; re-run `./infra/deploy.sh` |
-| Stack fails to start locally after cert download | `caddy/data/caddy` folder missing or empty | Re-run `./infra/deploy.sh` — it will skip all steps and retrigger the cert download |
+| `CRITICAL: password authentication failed`         | Local PostgreSQL on port 5432 intercepting connections | Docker maps PostgreSQL to `5433`; ensure `SPRING_DATASOURCE_URL` uses port `5433` |
+| `Permission denied` on `caddy/data`                | Docker writes files as root | The deploy script handles this; re-run `./infra/deploy.sh` |
+| Stack fails to start locally after cert download   | `caddy/data/caddy` folder missing or empty | Re-run `./infra/deploy.sh` — it will skip all steps and retrigger the cert download |
 
 
 
