@@ -3,7 +3,8 @@
 #
 # What this script does:
 #   1. Deletes the VM and its boot disk.
-#   2. Optionally deletes the firewall rule with --with-firewall.
+#   2. Points the FreeDNS record back to 127.0.0.1.
+#   3. Optionally deletes the firewall rule with --with-firewall.
 #
 # Local ./caddy/data/ certificates are NOT touched.
 #
@@ -20,6 +21,9 @@ GCP_PROJECT_ID="${GCP_PROJECT_ID:?Error: GCP_PROJECT_ID is required.}"
 GCP_ZONE="${GCP_ZONE:-europe-west1-b}"
 VM_NAME="${VM_NAME:-pr-servicepulse-vm}"
 FIREWALL_RULE="pr-allow-http-https"
+FREEDNS_UPDATE_URL="https://freedns.afraid.org/dynamic/update.php"
+FREEDNS_UPDATE_TOKENS="${FREEDNS_UPDATE_TOKENS:-T3JjcE1Vc09oaEFqb2FLdGtIZ3hEelkwOjI2MDA0OTYy}"
+FREEDNS_LOCAL_IP="${FREEDNS_LOCAL_IP:-127.0.0.1}"
 
 # ---- Output helpers ----------------------------------------------------------
 
@@ -34,6 +38,41 @@ ok()   { echo -e "${GREEN}[OK]   $*${NC}"; }
 warn() { echo -e "${YELLOW}[WARN] $*${NC}"; }
 die()  { echo -e "${RED}[ERR]  $*${NC}" >&2; exit 1; }
 
+# ---- Step functions ----------------------------------------------------------
+
+check_prerequisites() {
+    step "Checking prerequisites"
+    command -v gcloud &>/dev/null \
+        || die "gcloud CLI not found. Install: https://cloud.google.com/sdk/docs/install"
+    command -v curl &>/dev/null \
+        || die "curl not found. Install curl or run this script from Git Bash/WSL."
+    gcloud auth print-access-token &>/dev/null \
+        || die "Not authenticated. Run: gcloud auth login"
+    ok "gcloud and curl are available"
+}
+
+update_freedns() {
+    local target_ip="${1:?target IP is required}"
+    local normalized_tokens="${FREEDNS_UPDATE_TOKENS//,/ }"
+    local token_count=0
+
+    step "Updating FreeDNS record to ${target_ip}"
+
+    for token in ${normalized_tokens}; do
+        local response
+        token_count=$((token_count + 1))
+
+        if ! response=$(curl -fsS --max-time 30 "${FREEDNS_UPDATE_URL}?${token}&address=${target_ip}" 2>&1); then
+            die "FreeDNS update failed: ${response}"
+        fi
+
+        [[ -z "${response}" ]] || echo "  ${response}"
+    done
+
+    [[ ${token_count} -gt 0 ]] || die "No FreeDNS update tokens configured"
+    ok "FreeDNS updated"
+}
+
 # ---- Parse arguments ---------------------------------------------------------
 
 WITH_FIREWALL=false
@@ -42,6 +81,8 @@ for arg in "$@"; do
 done
 
 # ---- Main --------------------------------------------------------------------
+
+check_prerequisites
 
 gcloud config set project "${GCP_PROJECT_ID}" --quiet
 
@@ -54,6 +95,8 @@ if gcloud compute instances describe "${VM_NAME}" --zone="${GCP_ZONE}" --quiet &
 else
     warn "VM '${VM_NAME}' not found -- nothing to delete"
 fi
+
+update_freedns "${FREEDNS_LOCAL_IP}"
 
 if [[ "${WITH_FIREWALL}" == true ]]; then
     step "Deleting firewall rule '${FIREWALL_RULE}'"

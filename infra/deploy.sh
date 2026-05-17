@@ -4,10 +4,11 @@
 # What this script does:
 #   1. Creates a firewall rule allowing ports 80 and 443 (idempotent).
 #   2. Creates an e2-micro VM on Ubuntu 24.04 LTS (idempotent).
-#   3. Installs Docker on the VM.
-#   4. Uploads the project and starts the Docker Compose stack.
-#   5. Waits for Caddy to obtain the TLS certificate via HTTP-01 challenge.
-#   6. Downloads the certificate data back for local evaluation.
+#   3. Updates the FreeDNS record to the VM's public IP.
+#   4. Installs Docker on the VM.
+#   5. Uploads the project and starts the Docker Compose stack.
+#   6. Waits for Caddy to obtain the TLS certificate via HTTP-01 challenge.
+#   7. Downloads the certificate data back for local evaluation.
 #
 # Usage:
 #   export GCP_PROJECT_ID=your-project-id
@@ -17,8 +18,9 @@
 #   GCP_PROJECT_ID   -- GCP project ID (e.g. my-gcp-project-123)
 #
 # Optional environment variables (safe defaults provided):
-#   GCP_ZONE         -- default: us-central1-a
+#   GCP_ZONE         -- default: europe-west1-b
 #   VM_NAME          -- default: pr-servicepulse-vm
+#   FREEDNS_UPDATE_TOKENS -- FreeDNS dynamic update token(s), comma or space separated
 
 set -euo pipefail
 
@@ -33,6 +35,8 @@ IMAGE_PROJECT="ubuntu-os-cloud"
 DISK_SIZE="10GB"
 FIREWALL_RULE="pr-allow-http-https"
 NETWORK_TAG="pr-http-https"
+FREEDNS_UPDATE_URL="https://freedns.afraid.org/dynamic/update.php"
+FREEDNS_UPDATE_TOKENS="${FREEDNS_UPDATE_TOKENS:-T3JjcE1Vc09oaEFqb2FLdGtIZ3hEelkwOjI2MDA0OTYy}"
 
 # Resolve project root relative to this script's location (infra/../)
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -59,9 +63,11 @@ check_prerequisites() {
     step "Checking prerequisites"
     command -v gcloud &>/dev/null \
         || err "gcloud CLI not found. Install: https://cloud.google.com/sdk/docs/install"
+    command -v curl &>/dev/null \
+        || err "curl not found. Install curl or run this script from Git Bash/WSL."
     gcloud auth print-access-token &>/dev/null \
         || err "Not authenticated. Run: gcloud auth login"
-    ok "gcloud is installed and authenticated"
+    ok "gcloud and curl are available"
 }
 
 configure_project() {
@@ -114,6 +120,39 @@ create_vm() {
         done
         ok "VM is reachable via SSH"
     fi
+}
+
+get_vm_external_ip() {
+    local external_ip
+    external_ip=$(gcloud compute instances describe "${VM_NAME}" \
+        --zone="${GCP_ZONE}" \
+        --format="get(networkInterfaces[0].accessConfigs[0].natIP)" \
+        --quiet)
+
+    [[ -n "${external_ip}" ]] || err "Could not determine external IP for VM '${VM_NAME}'"
+    echo "${external_ip}"
+}
+
+update_freedns() {
+    local target_ip="${1:?target IP is required}"
+    local normalized_tokens="${FREEDNS_UPDATE_TOKENS//,/ }"
+    local token_count=0
+
+    step "Updating FreeDNS record to ${target_ip}"
+
+    for token in ${normalized_tokens}; do
+        local response
+        token_count=$((token_count + 1))
+
+        if ! response=$(curl -fsS --max-time 30 "${FREEDNS_UPDATE_URL}?${token}&address=${target_ip}" 2>&1); then
+            err "FreeDNS update failed: ${response}"
+        fi
+
+        [[ -z "${response}" ]] || echo "  ${response}"
+    done
+
+    [[ ${token_count} -gt 0 ]] || err "No FreeDNS update tokens configured"
+    ok "FreeDNS updated"
 }
 
 install_docker() {
@@ -272,8 +311,8 @@ print_summary() {
     echo " Next steps:"
     echo "  1. Verify the app is reachable at the URLs above."
     echo "  2. Commit ./caddy/data/ (see instructions above)."
-    echo "  3. Point both FreeDNS records back to 127.0.0.1 for local evaluation."
-    echo "  4. Run ./infra/destroy.sh when the VM is no longer needed."
+    echo "  3. Run ./infra/destroy.sh when the VM is no longer needed."
+    echo "     The destroy script points FreeDNS back to 127.0.0.1."
 }
 
 # ---- Main --------------------------------------------------------------------
@@ -289,6 +328,7 @@ main() {
     configure_project
     create_firewall_rule
     create_vm
+    update_freedns "$(get_vm_external_ip)"
     install_docker
     upload_project
     deploy_stack
