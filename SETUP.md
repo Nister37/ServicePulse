@@ -78,9 +78,9 @@ Both should resolve to `127.0.0.1` before local evaluation. The deploy script po
 
 ---
 
-## 3. Run Locally (with HTTPS)
+## 3. Run Locally
 
-TLS certificates are committed to the repository in `./caddy/data/`. Caddy loads them on startup, so HTTPS works immediately on a fresh clone. The catch: the domain (`pawel-ryfiak-infra3.mooo.com`) must resolve to `127.0.0.1` in DNS for the browser to route the request to your local machine.
+TLS certificates are committed to the repository in `./caddy/data/`. Caddy loads them on startup, so HTTPS works immediately — but only when the domain resolves to `127.0.0.1` so the browser routes the request to your local machine.
 
 **How TLS works here (short version):**
 - Caddy contacts Let's Encrypt once (during `deploy.sh`) and proves domain ownership over plain HTTP on port 80 — this is the ACME HTTP-01 challenge.
@@ -131,21 +131,26 @@ gcloud config set project YOUR_GCP_PROJECT_ID
 
 On Windows, `gcloud auth login` opens a browser window automatically.
 
-### 4.2 FreeDNS update
+### 4.2 FreeDNS update tokens — two required
 
-The deploy script creates or reuses the VM, reads its public IP with `gcloud`, and updates FreeDNS automatically before Caddy requests the TLS certificate.
+The deploy script reads the VM public IP and calls the FreeDNS Dynamic DNS update URL for **each** registered subdomain. There are two subdomains, so **two separate tokens** are needed — one for `pawel-ryfiak-infra3.mooo.com` and one for `adminer.pawel-ryfiak-infra3.mooo.com`. If only one token is configured, the script will update only that record and emit a warning; the other record will retain its old IP and the corresponding URL will time out.
 
-The token comes from the FreeDNS **Dynamic DNS** page. Open **Dynamic DNS** from the left menu and copy the dynamic update URL for the record. The token is the value after `update.php?` and before any `&address=...` parameter.
+**How to get both tokens:**
+
+1. Log in to [freedns.afraid.org](https://freedns.afraid.org) → **Dynamic DNS** (left menu).
+2. You will see one update URL per subdomain. For each URL, the token is the value between `update.php?` and `&address=` (or the end of the URL if no `&address=` is present).
 
 ![FreeDNS Dynamic DNS token location](doc/DynamicDNS.gif)
 
-The default FreeDNS dynamic update token is already configured in the script. To override it, set one or more tokens before running deploy. Use comma- or space-separated values if the application and Adminer records have separate update URLs:
+3. Add both tokens to your `.env` file as a comma-separated value:
 
-```bash
-export FREEDNS_UPDATE_TOKENS=your-token
+```dotenv
+FREEDNS_UPDATE_TOKENS=token-for-app-subdomain,token-for-adminer-subdomain
 ```
 
-Treat this token like a password: anyone who has it can change the DNS target for that record. Rotate it in FreeDNS if it is exposed, shared, or no longer trusted, then update `FREEDNS_UPDATE_TOKENS` with the new token.
+The scripts source `.env` automatically — do not export manually.
+
+Treat these tokens like passwords: anyone holding a token can redirect that subdomain to any IP. Rotate them in FreeDNS if they are exposed or shared, then update `.env`.
 
 ### 4.3 Run the deploy script
 
@@ -234,6 +239,10 @@ Tests also run automatically inside the Docker build (stage 1 of the multi-stage
 |----------------------------------------------------|---|---|
 | `ERR_NAME_NOT_RESOLVED` in browser                 | DNS record not updated or not propagated | Run `nslookup` to verify; update FreeDNS record and wait |
 | `ERR_SSL_PROTOCOL_ERROR`                           | Connecting to raw IP instead of domain | Use the domain URL, not the IP |
+| One subdomain works, the other times out           | Only one FreeDNS token was configured; the other record was not updated | Add both tokens to `.env`: `FREEDNS_UPDATE_TOKENS=app-token,adminer-token` — see Step 4.2 |
+| Site takes too long to respond / connection timeout | DNS still resolving to old GCP IP (VM deleted) | Run `ipconfig /flushdns`, then `nslookup` to confirm it returns `127.0.0.1`; if not, fix the FreeDNS record manually in the web UI and wait for propagation |
+| 502 Bad Gateway — Spring Boot starts on port 8443 instead of 8080 | Stale locally-cached Docker image built before SSL was removed | Run `docker compose down --rmi local` then `docker compose up --build`; `--rmi local` removes the old image so Docker is forced to rebuild from current source |
+| Site takes too long to respond (local stack running) | Caddy trying ACME because DNS points elsewhere | Make sure the FreeDNS A records resolve to `127.0.0.1` before starting (`nslookup pawel-ryfiak-infra3.mooo.com`); run `infra/destroy.sh` if they still point at the old GCP IP |
 | `certificate obtained` never appears in Caddy logs | Port 80 not reachable from internet | Verify GCP firewall rule `pr-allow-http-https` exists and both DNS records point to the VM IP |
 | `CRITICAL: password authentication failed`         | Local PostgreSQL on port 5432 intercepting connections | Docker maps PostgreSQL to `5433`; ensure `SPRING_DATASOURCE_URL` uses port `5433` |
 | `Permission denied` on `caddy/data`                | Docker writes files as root | The deploy script handles this; re-run `./infra/deploy.sh` |

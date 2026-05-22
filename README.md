@@ -12,7 +12,7 @@ Spring Boot application that monitors HTTP endpoints, stores check results, and 
 | Templates | Thymeleaf (server-side rendering) |
 | Reverse proxy | Caddy 2.8 (automatic HTTPS via Let's Encrypt) |
 | Container runtime | Docker Compose |
-| Infrastructure | GCP Compute Engine (e2-micro, Ubuntu 24.04 LTS) |
+| Infrastructure | GCP Compute Engine (e2-small, Ubuntu 24.04 LTS) |
 
 ## Quick Start (local)
 
@@ -63,3 +63,8 @@ GitLab CI runs on every push: compiles the project, executes all tests, and publ
 | [`SETUP.md`](SETUP.md) | Full setup guide: FreeDNS, GCP provisioning, cert acquisition, local evaluation |
 | [`doc/infrastructure.md`](doc/infrastructure.md) | Architecture diagram, Docker Compose services, Caddy config, SSL/TLS, networking, volumes |
 | [`doc/application.md`](doc/application.md) | Application architecture, package structure, tech stack detail |
+
+## Development Notes
+
+The commit history is longer than expected for a project of this size. The extra commits are the result of attempting — and ultimately abandoning — the optional extra requirement of internal TLS between Caddy and the Spring Boot container. A self-signed keystore was committed, hit CRLF corruption on Windows, and the resulting `tls: illegal parameter` error proved too fragile to fix reliably. The requirement was dropped; TLS is terminated exclusively at Caddy (valid Let's Encrypt certificate), which satisfies all mandatory SSL/TLS requirements. The follow-up commits clean up the SSL artefacts and fix deployment script issues that surfaced during that work.
+

@@ -14,7 +14,7 @@ Component choices:
 - **PostgreSQL 16** — LTS release with a stable Docker image; Spring Boot connects via the official JDBC driver.
 - **Redis 7** — in-memory cache for monitored targets and check results; avoids repeated DB reads on every dashboard load.
 - **Adminer** — lightweight single-file DB browser; no dedicated backend required.
-- **GCP e2-micro** — smallest billable Compute Engine size; sufficient for a monitoring-only workload.
+- **GCP e2-small** — 0.5 vCPU (burstable), 2 GB RAM; provides enough headroom for Spring Boot, PostgreSQL, Redis, Caddy, and Adminer to run comfortably side by side.
 
 ---
 
@@ -26,14 +26,14 @@ graph LR
 
     subgraph pr_network ["Docker network: pr_network"]
         Caddy["pr_caddy\nCaddy 2.8\n:80, :443"]
-        App["pr_servicepulse_app\nSpring Boot\n:8443 (HTTPS)"]
+        App["pr_servicepulse_app\nSpring Boot\n:8080 (HTTP)"]
         Adminer["pr_adminer\nAdminer\n:8080"]
         DB[("pr_servicepulse_db\nPostgreSQL 16")]
         Cache[("pr_redis\nRedis 7")]
     end
 
     Browser -->|"HTTPS :443"| Caddy
-    Caddy -->|"HTTPS :8443"| App
+    Caddy -->|"HTTP :8080"| App
     Caddy -->|"HTTP :8080"| Adminer
     App -->|"JDBC :5432"| DB
     App -->|"cache read/write"| Cache
@@ -49,7 +49,7 @@ All services are defined in `docker-compose.yml` at the project root.
 | Service | Image | Role | Host ports | Volumes |
 |---|---|---|---|---|
 | `pr_caddy` | `caddy:2.8` | Reverse proxy, TLS termination | `80`, `443` | `./Caddyfile`, `./caddy/data`, `./caddy/config` |
-| `pr_servicepulse_app` | Built from `./Dockerfile` | Spring Boot application (HTTPS) | None (internal `:8443`) | — |
+| `pr_servicepulse_app` | Built from `./Dockerfile` | Spring Boot application | None (internal `:8080`) | — |
 | `pr_servicepulse_db` | `postgres:16` | Relational database | `5433 → 5432` | `pr_servicepulse_db_data` |
 | `pr_redis` | `redis:7-alpine` | In-memory cache (Spring Cache) | None (internal `:6379`) | — |
 | `pr_adminer` | `adminer:latest` | Database browser UI | None (internal `:8080`) | — |
@@ -146,7 +146,7 @@ FROM gcr.io/distroless/java21-debian12 AS runtime
 
 WORKDIR /app
 COPY --from=builder /app/target/servicepulse-0.0.1-SNAPSHOT.jar app.jar
-EXPOSE 8443
+EXPOSE 8080
 ENTRYPOINT ["java", "-jar", "app.jar"]
 ```
 
@@ -164,11 +164,7 @@ Caddy 2.8 handles all inbound traffic. The full configuration is in `Caddyfile` 
 
 ```caddyfile
 pawel-ryfiak-infra3.mooo.com {
-    reverse_proxy pr_servicepulse_app:8443 {
-        transport http {
-            tls_insecure_skip_verify
-        }
-    }
+    reverse_proxy pr_servicepulse_app:8080
 }
 
 adminer.pawel-ryfiak-infra3.mooo.com {
@@ -184,23 +180,16 @@ Caddy's certificate data and ACME account state are persisted under `./caddy/dat
 
 ---
 
-## Internal TLS
+## TLS Termination
 
-TLS is terminated at Caddy for external traffic (browser ↔ Caddy). The connection between Caddy and the Spring Boot container is also encrypted over HTTPS, so no traffic travels in plaintext anywhere in the stack.
+TLS is terminated at Caddy for all external traffic. The Spring Boot container serves plain HTTP on port 8080 within the Docker network; traffic never leaves `pr_network` unencrypted from an external perspective because all inbound connections arrive through Caddy over HTTPS.
 
 ```
-Browser ──HTTPS──▶ Caddy ──HTTPS──▶ pr_servicepulse_app:8443
-                         ──HTTP───▶ pr_adminer:8080
+Browser ──HTTPS──▶ Caddy ──HTTP──▶ pr_servicepulse_app:8080
+                         ──HTTP──▶ pr_adminer:8080
 ```
 
-**Spring Boot** listens on port `8443` with a self-signed PKCS12 certificate (`src/main/resources/certs/app-keystore.p12`, valid 10 years, CN=`pr_servicepulse_app`). The certificate is committed to the repository because it is internal-only and has no real-world value — it exists solely to encrypt the Docker-internal leg.
-
-**Caddy** is configured with `transport http { tls_insecure_skip_verify }` for the Spring Boot upstream. This tells Caddy to connect to the upstream over TLS without validating the certificate chain. This is appropriate because:
-- The certificate is self-signed (no CA chain to verify)
-- The connection never leaves the Docker bridge network
-- The purpose is encryption in transit, not identity verification of the upstream
-
-Adminer uses plain HTTP internally — it has no SSL support in its default image.
+Caddy performs automatic HTTPS for any site block whose hostname is a publicly reachable domain: it provisions and renews a Let's Encrypt certificate with no additional configuration. HTTP traffic on port 80 is automatically redirected to HTTPS on port 443.
 
 ---
 
@@ -219,7 +208,7 @@ This means the domain must resolve to the **actual VM IP** and port 80 must be p
 
 ### How TLS termination works
 
-"TLS termination" means Caddy is the single point where the browser's encrypted connection is decrypted. Browsers connect to Caddy on port 443 over HTTPS using the Let's Encrypt certificate. Caddy then forwards requests to the Spring Boot container over HTTPS on the internal Docker network (port 8443, self-signed certificate). No traffic travels in plaintext anywhere in the stack — see [Internal TLS](#internal-tls) for details.
+"TLS termination" means Caddy is the single point where the browser's encrypted connection is decrypted. Browsers connect to Caddy on port 443 over HTTPS using the Let's Encrypt certificate. Caddy then forwards requests to the Spring Boot container over plain HTTP on the internal Docker network (port 8080). The internal leg never leaves the isolated `pr_network` bridge, so this is acceptable from a security standpoint.
 
 ### Local evaluation
 
@@ -288,9 +277,19 @@ FreeDNS (freedns.afraid.org) provides the `mooo.com` subdomains used by this pro
 | `pawel-ryfiak-infra3.mooo.com` | A | `127.0.0.1` | GCP VM public IP |
 | `adminer.pawel-ryfiak-infra3.mooo.com` | A | `127.0.0.1` | GCP VM public IP |
 
-The deployment scripts update FreeDNS through the Dynamic DNS update URL. The token is copied from the FreeDNS **Dynamic DNS** page and supplied through `FREEDNS_UPDATE_TOKENS`; when multiple records have separate update URLs, the variable accepts comma- or space-separated tokens.
+### Dynamic update tokens
 
-Treat the FreeDNS dynamic update token as a DNS credential. Rotate it when it is exposed, shared, or no longer trusted, then replace the value supplied through `FREEDNS_UPDATE_TOKENS`. For public repos or long-lived deployments, prefer an environment variable over committing the token into the script.
+FreeDNS issues one dynamic update token per DNS record. Because this project has **two** subdomains, **two tokens** are required — one for the app record and one for the Adminer record. Both must be supplied as a comma-separated value in `FREEDNS_UPDATE_TOKENS` (in `.env` or as an exported variable):
+
+```dotenv
+FREEDNS_UPDATE_TOKENS=token-for-app-subdomain,token-for-adminer-subdomain
+```
+
+The deployment scripts iterate over all supplied tokens and call the FreeDNS update URL for each one. If only one token is configured, the scripts will emit a warning and only one record will be updated — leaving the other subdomain pointing at the wrong IP until corrected manually.
+
+Tokens are found at freedns.afraid.org → **Dynamic DNS**. The token is the value between `update.php?` and `&address=` in the update URL for each record.
+
+Treat FreeDNS tokens as DNS credentials. Rotate them in FreeDNS if they are exposed or shared, then update `FREEDNS_UPDATE_TOKENS`. For public repos or long-lived deployments, always supply tokens through `.env` rather than committing them into scripts.
 
 Pointing DNS back to `127.0.0.1` after certificate issuance allows a local browser to reach the local stack through the production hostnames while Caddy serves the certificate downloaded from GCP.
 
@@ -300,7 +299,7 @@ Pointing DNS back to `127.0.0.1` after certificate issuance allows a local brows
 
 GCP deployment is automated by `infra/deploy.sh`, and teardown is automated by `infra/destroy.sh`. Command-by-command usage lives in [SETUP.md](../SETUP.md#4-deploy-to-gcp); this section documents the script contract and infrastructure effects.
 
-Both scripts source `.env` from the project root automatically (using `set -a; source .env; set +a`), so all variables below can be set there instead of exported manually.
+Both scripts source `.env` from the project root automatically using a CRLF-safe method (`source <(sed 's/\r//' .env)`) — `.env` files edited on Windows often have carriage returns that cause variables to appear unset if sourced directly. All variables below can be set in `.env` instead of exported manually.
 
 | Variable | Default | Description |
 |---|---|---|
@@ -314,13 +313,13 @@ Both scripts source `.env` from the project root automatically (using `set -a; s
 1. **Check prerequisites** — verifies `gcloud` is installed and the active account is authenticated.
 2. **Configure project** — sets the active GCP project and enables the Compute Engine API.
 3. **Create firewall rule** (`pr-allow-http-https`) — opens TCP ports 80 and 443 for inbound traffic. Skipped if the rule already exists.
-4. **Create VM** — provisions an `e2-micro` instance on Ubuntu 24.04 LTS with a 10 GB boot disk and the `pr-http-https` network tag. Skipped if the VM already exists. Waits for SSH to become available.
+4. **Create VM** — provisions an `e2-small` instance on Ubuntu 24.04 LTS with a 10 GB boot disk and the `pr-http-https` network tag. Skipped if the VM already exists. Waits for SSH to become available.
 5. **Update FreeDNS** — reads the VM public IP and calls the FreeDNS dynamic update URL.
 6. **Install Docker** — runs `curl -fsSL https://get.docker.com | sh` on the VM. Skipped if Docker is already installed.
 7. **Upload project** — creates a `.tar.gz` archive of the project (excluding `.git`, `target`, `.idea`, and `notes`), uploads it via `gcloud compute scp`, and extracts it on the VM.
 8. **Write `.env`** — writes the database credentials directly on the VM to avoid Windows CRLF issues.
 9. **Start stack** — runs `sudo docker compose down --remove-orphans && sudo docker compose up --build -d` on the VM.
-10. **Wait for TLS certificate** — polls `docker logs pr_caddy` for confirmation that the certificate was obtained (max 2 minutes). Surfaces DNS errors early if the A records are not yet pointing to the VM IP.
+10. **Wait for TLS certificate** — polls `docker logs pr_caddy` for confirmation that the certificate was obtained or loaded from storage (max 5 minutes). Surfaces DNS errors early if the A records are not yet pointing to the VM IP.
 11. **Download certificate data** — copies `./caddy/data/caddy` from the VM to the local `./caddy/data/` directory, fixing file ownership before transfer.
 12. **Print summary** — outputs the VM's external IP and the live application URLs.
 
@@ -350,7 +349,7 @@ Run the application:
 ./mvnw spring-boot:run
 ```
 
-The application is available at `https://localhost:8443/` (self-signed certificate — browser will warn unless you accept it).
+The application is available at `http://localhost:8080/`.
 
 Test commands are listed in [SETUP.md](../SETUP.md#7-running-tests). Tests use an in-memory H2 database and do not require a running PostgreSQL instance.
 
