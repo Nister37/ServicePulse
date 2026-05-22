@@ -23,10 +23,15 @@ PROJECT_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
 ENV_FILE="${PROJECT_ROOT}/.env"
 if [[ -f "${ENV_FILE}" ]]; then
+    # Strip Windows CRLF (\r) before sourcing — .env files edited on Windows often
+    # have carriage returns that cause variables to be set with a trailing \r,
+    # making them appear unset or malformed to downstream tools like gcloud.
     set -a
     # shellcheck source=/dev/null
-    source "${ENV_FILE}"
+    source <(sed 's/\r//' "${ENV_FILE}")
     set +a
+else
+    echo "[WARN] .env not found at ${ENV_FILE} — required variables must be exported manually."
 fi
 
 # ---- Configuration -----------------------------------------------------------
@@ -84,7 +89,16 @@ update_freedns() {
     done
 
     [[ ${token_count} -gt 0 ]] || die "No FreeDNS update tokens configured"
-    ok "FreeDNS updated"
+
+    # Two subdomains are registered (app + adminer), so two tokens are required.
+    # A single token means one record will not be updated and the other subdomain
+    # will remain pointing at the wrong IP.
+    if [[ ${token_count} -lt 2 ]]; then
+        warn "Only ${token_count} FreeDNS token(s) found — expected 2 (one per subdomain)."
+        warn "Set FREEDNS_UPDATE_TOKENS=app-token,adminer-token in .env to update both records."
+    fi
+
+    ok "FreeDNS updated (${token_count} record(s))"
 }
 
 # ---- Parse arguments ---------------------------------------------------------

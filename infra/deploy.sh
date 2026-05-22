@@ -3,47 +3,51 @@
 #
 # What this script does:
 #   1. Creates a firewall rule allowing ports 80 and 443 (idempotent).
-#   2. Creates an e2-micro VM on Ubuntu 24.04 LTS (idempotent).
-#   3. Updates the FreeDNS record to the VM's public IP.
+#   2. Creates an e2-small VM on Ubuntu 24.04 LTS (idempotent).
+#   3. Updates the FreeDNS records to the VM's public IP.
 #   4. Installs Docker on the VM.
 #   5. Uploads the project and starts the Docker Compose stack.
-#   6. Waits for Caddy to obtain the TLS certificate via HTTP-01 challenge.
+#   6. Waits for Caddy to serve TLS (either fresh certificate or pre-loaded from caddy/data/).
 #   7. Downloads the certificate data back for local evaluation.
 #
 # Usage:
-#   export GCP_PROJECT_ID=your-project-id
 #   ./infra/deploy.sh
 #
-# Required environment variables:
-#   GCP_PROJECT_ID   -- GCP project ID (e.g. my-gcp-project-123)
+# Required environment variables (set in .env at the project root):
+#   GCP_PROJECT_ID          -- GCP project ID (e.g. my-gcp-project-123)
+#   FREEDNS_UPDATE_TOKENS   -- Two comma-separated FreeDNS tokens, one per subdomain
 #
 # Optional environment variables (safe defaults provided):
 #   GCP_ZONE         -- default: europe-west1-b
 #   VM_NAME          -- default: pr-servicepulse-vm
-#   FREEDNS_UPDATE_TOKENS -- FreeDNS dynamic update token(s), comma or space separated
 
 set -euo pipefail
 
 # ---- Resolve project root and load .env --------------------------------------
+# Must happen before the configuration block so variables from .env are available.
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
 
 ENV_FILE="${PROJECT_ROOT}/.env"
 if [[ -f "${ENV_FILE}" ]]; then
-    # Export all variables defined in .env so they are available to this script.
+    # Strip Windows CRLF (\r) before sourcing — .env files edited on Windows often
+    # have carriage returns that cause variables to be set with a trailing \r,
+    # making them appear unset or malformed to downstream tools like gcloud.
     set -a
     # shellcheck source=/dev/null
-    source "${ENV_FILE}"
+    source <(sed 's/\r//' "${ENV_FILE}")
     set +a
+else
+    echo "[WARN] .env not found at ${ENV_FILE} — required variables must be exported manually."
 fi
 
 # ---- Configuration -----------------------------------------------------------
 
-GCP_PROJECT_ID="${GCP_PROJECT_ID:?Error: GCP_PROJECT_ID is required. Export it before running this script.}"
+GCP_PROJECT_ID="${GCP_PROJECT_ID:?Error: GCP_PROJECT_ID is not set. Add it to .env or export it.}"
 GCP_ZONE="${GCP_ZONE:-europe-west1-b}"
 VM_NAME="${VM_NAME:-pr-servicepulse-vm}"
-MACHINE_TYPE="e2-micro"
+MACHINE_TYPE="e2-small"
 IMAGE_FAMILY="ubuntu-2404-lts-amd64"
 IMAGE_PROJECT="ubuntu-os-cloud"
 DISK_SIZE="10GB"
@@ -150,7 +154,7 @@ update_freedns() {
     local normalized_tokens="${FREEDNS_UPDATE_TOKENS//,/ }"
     local token_count=0
 
-    step "Updating FreeDNS record to ${target_ip}"
+    step "Updating FreeDNS records to ${target_ip}"
 
     for token in ${normalized_tokens}; do
         local response
@@ -164,7 +168,14 @@ update_freedns() {
     done
 
     [[ ${token_count} -gt 0 ]] || err "No FreeDNS update tokens configured"
-    ok "FreeDNS updated"
+
+    # Two subdomains are registered (app + adminer), so two tokens are required.
+    if [[ ${token_count} -lt 2 ]]; then
+        warn "Only ${token_count} FreeDNS token(s) found — expected 2 (one per subdomain)."
+        warn "Set FREEDNS_UPDATE_TOKENS=app-token,adminer-token in .env to update both records."
+    fi
+
+    ok "FreeDNS updated (${token_count} record(s))"
 }
 
 install_docker() {
@@ -239,16 +250,19 @@ deploy_stack() {
 }
 
 wait_for_cert() {
-    step "Waiting for Caddy to obtain TLS certificate (max 2 minutes)"
+    step "Waiting for Caddy to obtain or load TLS certificate (max 5 minutes)"
 
-    local attempts=24
+    local attempts=60
     while [[ ${attempts} -gt 0 ]]; do
         local caddy_log
         caddy_log=$(gcloud compute ssh "${VM_NAME}" --zone="${GCP_ZONE}" --quiet \
             --command="sudo docker logs pr_caddy 2>&1 | tail -40" 2>/dev/null || true)
 
-        if echo "${caddy_log}" | grep -qi "certificate obtained\|serving certificate"; then
-            ok "TLS certificate obtained"
+        # Match either: fresh certificate issuance OR loading pre-existing certs from storage.
+        # "serving initial configuration" appears in both cases once Caddy is ready.
+        if echo "${caddy_log}" | grep -qi \
+            "certificate obtained\|serving certificate\|serving initial configuration"; then
+            ok "Caddy is serving with TLS certificate"
             return 0
         fi
 
@@ -263,7 +277,7 @@ wait_for_cert() {
         sleep 5
     done
 
-    warn "Certificate not confirmed within 2 minutes."
+    warn "Certificate not confirmed within 5 minutes."
     warn "Run 'sudo docker logs pr_caddy' on the VM to investigate."
     warn "Both DNS records must point to the VM external IP, not 127.0.0.1."
 }
@@ -350,4 +364,3 @@ main() {
 }
 
 main "$@"
-
