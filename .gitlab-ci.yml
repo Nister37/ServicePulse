@@ -1,0 +1,21 @@
+stages:
+  - build
+
+build-and-test:
+  stage: build
+  image: maven:3.9-eclipse-temurin-21
+  cache:
+    key: "$CI_PROJECT_PATH"
+    paths:
+      - .m2/repository
+  variables:
+    MAVEN_OPTS: "-Dmaven.repo.local=$CI_PROJECT_DIR/.m2/repository"
+  script:
+    - ./mvnw package
+  artifacts:
+    when: always
+    paths:
+      - target/surefire-reports/
+    reports:
+      junit: target/surefire-reports/TEST-*.xml
+
