@@ -1,5 +1,9 @@
 pawel-ryfiak-infra3.mooo.com {
-    reverse_proxy pr_servicepulse_app:8080
+    reverse_proxy pr_servicepulse_app:8443 {
+        transport http {
+            tls_insecure_skip_verify
+        }
+    }
 }
 
 adminer.pawel-ryfiak-infra3.mooo.com {

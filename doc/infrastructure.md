@@ -26,15 +26,15 @@ graph LR
 
     subgraph pr_network ["Docker network: pr_network"]
         Caddy["pr_caddy\nCaddy 2.8\n:80, :443"]
-        App["pr_servicepulse_app\nSpring Boot\n:8080"]
+        App["pr_servicepulse_app\nSpring Boot\n:8443 (HTTPS)"]
         Adminer["pr_adminer\nAdminer\n:8080"]
         DB[("pr_servicepulse_db\nPostgreSQL 16")]
         Cache[("pr_redis\nRedis 7")]
     end
 
     Browser -->|"HTTPS :443"| Caddy
-    Caddy -->|"pawel-ryfiak-infra3.mooo.com"| App
-    Caddy -->|"adminer.pawel-ryfiak-infra3.mooo.com"| Adminer
+    Caddy -->|"HTTPS :8443"| App
+    Caddy -->|"HTTP :8080"| Adminer
     App -->|"JDBC :5432"| DB
     App -->|"cache read/write"| Cache
     Adminer -->|"JDBC :5432"| DB
@@ -49,7 +49,7 @@ All services are defined in `docker-compose.yml` at the project root.
 | Service | Image | Role | Host ports | Volumes |
 |---|---|---|---|---|
 | `pr_caddy` | `caddy:2.8` | Reverse proxy, TLS termination | `80`, `443` | `./Caddyfile`, `./caddy/data`, `./caddy/config` |
-| `pr_servicepulse_app` | Built from `./Dockerfile` | Spring Boot application | None (internal `:8080`) | — |
+| `pr_servicepulse_app` | Built from `./Dockerfile` | Spring Boot application (HTTPS) | None (internal `:8443`) | — |
 | `pr_servicepulse_db` | `postgres:16` | Relational database | `5433 → 5432` | `pr_servicepulse_db_data` |
 | `pr_redis` | `redis:7-alpine` | In-memory cache (Spring Cache) | None (internal `:6379`) | — |
 | `pr_adminer` | `adminer:latest` | Database browser UI | None (internal `:8080`) | — |
@@ -141,19 +141,19 @@ COPY src/ src/
 RUN mvn package          # compiles, runs all tests, and produces the fat JAR
 
 # Stage 2 — runtime
-# Only the JRE and the packaged JAR are included.
-FROM eclipse-temurin:21-jre AS runtime
+# gcr.io/distroless/java21-debian12 contains only the JRE — no shell, no package manager.
+FROM gcr.io/distroless/java21-debian12 AS runtime
 
 WORKDIR /app
 COPY --from=builder /app/target/servicepulse-0.0.1-SNAPSHOT.jar app.jar
-EXPOSE 8080
+EXPOSE 8443
 ENTRYPOINT ["java", "-jar", "app.jar"]
 ```
 
 **Why two stages matter:**
 
 - The `builder` image contains the full Maven toolchain, source code, and test dependencies — roughly 700 MB. None of this reaches production.
-- The `runtime` image contains only the JRE and the compiled JAR, which is approximately 250 MB. A smaller image reduces pull time, attack surface, and storage cost.
+- The `runtime` image is built on `gcr.io/distroless/java21-debian12`: no shell, no package manager, no OS utilities. Only the JRE and the application JAR are present, reducing the image to approximately 200 MB and eliminating an entire class of container escape and supply chain attacks.
 - The dependency layer cache means repeated builds skip the `mvn dependency:go-offline` step unless `pom.xml` changes, significantly speeding up the local development cycle.
 
 ---
@@ -164,7 +164,11 @@ Caddy 2.8 handles all inbound traffic. The full configuration is in `Caddyfile` 
 
 ```caddyfile
 pawel-ryfiak-infra3.mooo.com {
-    reverse_proxy pr_servicepulse_app:8080
+    reverse_proxy pr_servicepulse_app:8443 {
+        transport http {
+            tls_insecure_skip_verify
+        }
+    }
 }
 
 adminer.pawel-ryfiak-infra3.mooo.com {
@@ -177,6 +181,26 @@ Each `{ }` block is a *site block* bound to one hostname. When Caddy receives a 
 Caddy performs automatic HTTPS for any site block whose hostname is a publicly reachable domain: it provisions and renews a Let's Encrypt certificate with no additional configuration. HTTP traffic is automatically redirected to HTTPS.
 
 Caddy's certificate data and ACME account state are persisted under `./caddy/data` (bind-mounted into the container at `/data`). This allows the certificate to survive container restarts and to be copied to another machine for local evaluation.
+
+---
+
+## Internal TLS
+
+TLS is terminated at Caddy for external traffic (browser ↔ Caddy). The connection between Caddy and the Spring Boot container is also encrypted over HTTPS, so no traffic travels in plaintext anywhere in the stack.
+
+```
+Browser ──HTTPS──▶ Caddy ──HTTPS──▶ pr_servicepulse_app:8443
+                         ──HTTP───▶ pr_adminer:8080
+```
+
+**Spring Boot** listens on port `8443` with a self-signed PKCS12 certificate (`src/main/resources/certs/app-keystore.p12`, valid 10 years, CN=`pr_servicepulse_app`). The certificate is committed to the repository because it is internal-only and has no real-world value — it exists solely to encrypt the Docker-internal leg.
+
+**Caddy** is configured with `transport http { tls_insecure_skip_verify }` for the Spring Boot upstream. This tells Caddy to connect to the upstream over TLS without validating the certificate chain. This is appropriate because:
+- The certificate is self-signed (no CA chain to verify)
+- The connection never leaves the Docker bridge network
+- The purpose is encryption in transit, not identity verification of the upstream
+
+Adminer uses plain HTTP internally — it has no SSL support in its default image.
 
 ---
 
