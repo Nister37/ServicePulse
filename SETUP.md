@@ -4,18 +4,27 @@ This guide covers every step required to go from a fresh clone to a fully operat
 
 For architecture and configuration reference, see [doc/infrastructure.md](doc/infrastructure.md).
 
+(Note: no need to go through FreeDNS steps if you don't want to make changes. This setup guide serves also as history of my work)
+
 ---
 
 ## Prerequisites
+
+**For local deployment** (Step 3 only):
 
 | Tool | Minimum version | Purpose |
 |---|---|---|
 | Docker | 24+ | Container runtime |
 | Docker Compose | v2 | Stack orchestration |
+
+**Additionally required for GCP deployment** (Steps 4–6):
+
+| Tool / Account | Minimum version | Purpose |
+|---|---|---|
 | gcloud CLI | latest | GCP provisioning and SSH |
 | Bash | 4+ | Running the shell scripts (native on Linux/macOS; Git Bash or WSL on Windows) |
 | A GCP project | — | Compute Engine VM |
-| A FreeDNS account | — | Free `mooo.com` subdomains |
+| A FreeDNS account | — | Free `mooo.com` subdomains (only needed if re-registering from scratch) |
 
 **Install gcloud CLI:**
 
@@ -69,9 +78,24 @@ Both should resolve to `127.0.0.1` before local evaluation. The deploy script po
 
 ---
 
-## 3. Run Locally (no TLS)
+## 3. Run Locally (with HTTPS)
 
-Local runs serve over plain HTTP on port 80. The pre-downloaded TLS certificate in `./caddy/data/` allows Caddy to serve HTTPS locally once the DNS records point to `127.0.0.1`.
+TLS certificates are committed to the repository in `./caddy/data/`. Caddy loads them on startup, so HTTPS works immediately on a fresh clone. The catch: the domain (`pawel-ryfiak-infra3.mooo.com`) must resolve to `127.0.0.1` in DNS for the browser to route the request to your local machine.
+
+**How TLS works here (short version):**
+- Caddy contacts Let's Encrypt once (during `deploy.sh`) and proves domain ownership over plain HTTP on port 80 — this is the ACME HTTP-01 challenge.
+- Let's Encrypt issues a signed certificate and Caddy stores the certificate files in `./caddy/data/`.
+- Because the certificate is domain-bound (not IP-bound), the same files are valid from any machine, including `localhost`.
+- When FreeDNS points the domain back to `127.0.0.1`, your browser resolves the domain to your own machine, Caddy presents the certificate, and the connection is fully encrypted.
+
+Make sure the FreeDNS A records for both subdomains resolve to `127.0.0.1`:
+
+```bash
+nslookup pawel-ryfiak-infra3.mooo.com
+# expected: 127.0.0.1
+```
+
+If they already resolve to `127.0.0.1` (the normal resting state — what `destroy.sh` resets to, and the default if you have not yet deployed to GCP), start the stack:
 
 ```bash
 docker compose up --build
@@ -79,11 +103,11 @@ docker compose up --build
 
 | URL | Description |
 |---|---|
-| `http://localhost/` | Dashboard (HTTP only, no cert yet) |
-| `http://adminer.localhost/` | Adminer |
+| `https://pawel-ryfiak-infra3.mooo.com` | Dashboard (HTTPS, valid Let's Encrypt cert) |
+| `https://adminer.pawel-ryfiak-infra3.mooo.com` | Adminer (HTTPS) |
 | `localhost:5433` | PostgreSQL direct access |
 
-Once you have the certificate (step 5), run `infra/destroy.sh` to switch DNS back to `127.0.0.1` and the HTTPS URLs will resolve locally.
+> **If the domain does not resolve to 127.0.0.1 yet** (e.g., DNS still points to the GCP VM), run `infra/destroy.sh` first. It updates FreeDNS automatically and leaves the certificate files untouched.
 
 ---
 
@@ -222,9 +246,6 @@ Tests also run automatically inside the Docker build (stage 1 of the multi-stage
 | `CRITICAL: password authentication failed`         | Local PostgreSQL on port 5432 intercepting connections | Docker maps PostgreSQL to `5433`; ensure `SPRING_DATASOURCE_URL` uses port `5433` |
 | `Permission denied` on `caddy/data`                | Docker writes files as root | The deploy script handles this; re-run `./infra/deploy.sh` |
 | Stack fails to start locally after cert download   | `caddy/data/caddy` folder missing or empty | Re-run `./infra/deploy.sh` — it will skip all steps and retrigger the cert download |
-
-
-
 
 
 

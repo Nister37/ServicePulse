@@ -6,12 +6,13 @@ This document describes every layer of the ServicePulse deployment stack: contai
 
 ## Overview
 
-ServicePulse runs as a four-container Docker Compose stack managed by a single `docker-compose.yml`. Caddy sits at the edge, terminates TLS, and routes traffic by hostname to the Spring Boot application or to Adminer. PostgreSQL stores all persistent data. In production the stack runs on a GCP Compute Engine VM; locally it runs identically except that Caddy serves over plain HTTP on port 80 using pre-downloaded certificates for the production domain.
+ServicePulse runs as a five-container Docker Compose stack managed by a single `docker-compose.yml`. Caddy sits at the edge, terminates TLS, and routes traffic by hostname to the Spring Boot application or to Adminer. PostgreSQL stores all persistent data. Redis serves as a cache layer for frequently read data. In production the stack runs on a GCP Compute Engine VM; locally it runs identically — Caddy serves HTTPS using the Let's Encrypt certificates pre-downloaded from the VM and committed to the repository in `./caddy/data/`.
 
 Component choices:
 
 - **Caddy** — chosen for zero-configuration automatic HTTPS via Let's Encrypt and simple host-routing syntax. No manual certificate management is required.
 - **PostgreSQL 16** — LTS release with a stable Docker image; Spring Boot connects via the official JDBC driver.
+- **Redis 7** — in-memory cache for monitored targets and check results; avoids repeated DB reads on every dashboard load.
 - **Adminer** — lightweight single-file DB browser; no dedicated backend required.
 - **GCP e2-micro** — smallest billable Compute Engine size; sufficient for a monitoring-only workload.
 
@@ -28,12 +29,14 @@ graph LR
         App["pr_servicepulse_app\nSpring Boot\n:8080"]
         Adminer["pr_adminer\nAdminer\n:8080"]
         DB[("pr_servicepulse_db\nPostgreSQL 16")]
+        Cache[("pr_redis\nRedis 7")]
     end
 
     Browser -->|"HTTPS :443"| Caddy
     Caddy -->|"pawel-ryfiak-infra3.mooo.com"| App
     Caddy -->|"adminer.pawel-ryfiak-infra3.mooo.com"| Adminer
     App -->|"JDBC :5432"| DB
+    App -->|"cache read/write"| Cache
     Adminer -->|"JDBC :5432"| DB
 ```
 
@@ -48,6 +51,7 @@ All services are defined in `docker-compose.yml` at the project root.
 | `pr_caddy` | `caddy:2.8` | Reverse proxy, TLS termination | `80`, `443` | `./Caddyfile`, `./caddy/data`, `./caddy/config` |
 | `pr_servicepulse_app` | Built from `./Dockerfile` | Spring Boot application | None (internal `:8080`) | — |
 | `pr_servicepulse_db` | `postgres:16` | Relational database | `5433 → 5432` | `pr_servicepulse_db_data` |
+| `pr_redis` | `redis:7-alpine` | In-memory cache (Spring Cache) | None (internal `:6379`) | — |
 | `pr_adminer` | `adminer:latest` | Database browser UI | None (internal `:8080`) | — |
 
 `pr_servicepulse_app` and `pr_adminer` have no published host ports; they are only reachable through Caddy on the Docker network.
@@ -178,7 +182,26 @@ Caddy's certificate data and ACME account state are persisted under `./caddy/dat
 
 ## SSL/TLS
 
-Caddy uses the **ACME HTTP-01 challenge** to obtain a certificate from Let's Encrypt.
+### How certificate issuance works
+
+TLS certificates prove to a browser that a domain is owned by the entity serving it. A Certificate Authority (Let's Encrypt in this project) issues certificates only after the requester proves domain control. Caddy automates this process using the **ACME HTTP-01 challenge**:
+
+1. Caddy asks Let's Encrypt for a certificate for `pawel-ryfiak-infra3.mooo.com`.
+2. Let's Encrypt generates a random token and tells Caddy: "serve this token at `http://that-domain/.well-known/acme-challenge/<token>`".
+3. Let's Encrypt looks up the DNS A record for the domain, connects to that IP on **port 80**, and fetches the token.
+4. If the token matches, Let's Encrypt signs and returns the certificate.
+
+This means the domain must resolve to the **actual VM IP** and port 80 must be publicly reachable at the time of issuance. The `deploy.sh` script updates FreeDNS to the VM IP before starting Caddy, satisfying both requirements.
+
+### How TLS termination works
+
+"TLS termination" means Caddy is the single point where encrypted connections are decrypted. Browsers connect to Caddy on port 443 over HTTPS; Caddy forwards requests to the Spring Boot container over plain HTTP on the internal Docker network. The internal traffic never leaves the VM, so plain HTTP between Caddy and the app is safe.
+
+### Local evaluation
+
+Certificates are domain-bound, not IP-bound. The certificate for `pawel-ryfiak-infra3.mooo.com` is valid regardless of which machine presents it. After deployment, `deploy.sh` downloads the certificate files from the VM to `./caddy/data/`. When FreeDNS is pointed back to `127.0.0.1` and the local stack starts, Caddy loads the same files and serves HTTPS locally without any re-issuance.
+
+### Sequence diagram — certificate issuance
 
 ```mermaid
 sequenceDiagram
@@ -200,9 +223,7 @@ sequenceDiagram
 
 **Requirement:** Both DNS A records must resolve to the VM's public IP at the time of certificate issuance. Port 80 must be publicly reachable (the GCP firewall rule `pr-allow-http-https` opens both 80 and 443).
 
-**Local evaluation workflow:**
-
-Because Let's Encrypt certificates are domain-bound, the certificate obtained on GCP is fully valid for `pawel-ryfiak-infra3.mooo.com` regardless of where it is presented — including `localhost`. The `infra/deploy.sh` script updates FreeDNS to the VM IP and downloads the certificate data from the VM to `./caddy/data/` after a successful deployment. When `infra/destroy.sh` points DNS back to `127.0.0.1` and the local stack is started with `docker compose up`, Caddy loads the existing certificate from the bind-mounted `./caddy/data` directory and serves HTTPS locally without re-issuing.
+### State diagram — DNS switching
 
 ```mermaid
 graph LR
@@ -215,6 +236,22 @@ graph LR
     end
     Local1 -.->|"same cert files"| Local2
 ```
+
+---
+
+## Caching (Redis)
+
+Spring Cache is backed by Redis (`pr_redis`, `redis:7-alpine`). The cache layer sits in front of the service methods that serve repeated read operations, reducing database load on every dashboard refresh.
+
+| Cache name | Cached by | Key | Evicted by |
+|---|---|---|---|
+| `targets` | `MonitoredTargetService.findAll()` | `all` | `create()`, `delete()` |
+| `targets` | `MonitoredTargetService.findById(id)` | target id | `create()`, `delete()` |
+| `checkResults` | `CheckService.findResultsForTarget(id)` | target id | `checkTarget(id)`, `checkAllTargets()`, `delete(id)` |
+
+All cached values expire after **60 seconds** regardless of eviction, providing a safety net against stale data. Values are serialized as JSON using a dedicated `ObjectMapper` with `JavaTimeModule` (for `LocalDateTime`) and default typing (for polymorphic deserialization). The configuration is in `CacheConfig.java`.
+
+Redis has no authentication in this deployment — it is not exposed on any host port and is reachable only within `pr_network`. For a production grade deployment, enable `requirepass` in the Redis configuration and supply the password via an environment variable.
 
 ---
 

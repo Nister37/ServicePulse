@@ -16,6 +16,8 @@ The two core domain objects are `MonitoredTarget` (the registered endpoint) and 
 
 The application is a standard layered Spring Boot 3.3.5 application running on Java 21. Spring Data JPA with Hibernate manages persistence against PostgreSQL; the schema is created and updated automatically via `spring.jpa.hibernate.ddl-auto=update`. Bean Validation (`spring-boot-starter-validation`) enforces input constraints at the controller boundary. Lombok reduces boilerplate on domain classes.
 
+Spring Cache with a Redis backend caches the results of `MonitoredTargetService.findAll()`, `MonitoredTargetService.findById()`, and `CheckService.findResultsForTarget()`. Cache entries are invalidated automatically when data is mutated (target created/deleted, check executed). This avoids repeated database reads on every dashboard load. Cache configuration is in `CacheConfig.java`.
+
 The package structure under `be.kdg.servicepulse` is:
 
 | Package | Contents | Responsibility |
@@ -47,6 +49,7 @@ All HTML is rendered server-side by Thymeleaf. There is no separate frontend fra
 | Web | Spring MVC (`spring-boot-starter-web`) | — |
 | Templates | Thymeleaf (`spring-boot-starter-thymeleaf`) | — |
 | Persistence | Spring Data JPA / Hibernate (`spring-boot-starter-data-jpa`) | — |
+| Cache | Spring Cache + Redis (`spring-boot-starter-cache`, `spring-boot-starter-data-redis`) | Redis 7 |
 | Validation | Bean Validation (`spring-boot-starter-validation`) | — |
 | Database driver | PostgreSQL JDBC (`org.postgresql:postgresql`) | — |
 | Boilerplate reduction | Lombok | — |
