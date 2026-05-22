@@ -149,18 +149,11 @@ Treat this token like a password: anyone who has it can change the DNS target fo
 
 ### 4.3 Run the deploy script
 
-**Windows** (Git Bash or WSL):
+Make sure `GCP_PROJECT_ID` is set in your `.env` file (it was added when you ran `cp .env.example .env` in Step 1). The scripts source `.env` automatically.
+
+**Windows** (Git Bash or WSL) / Linux / macOS:
 
 ```bash
-export GCP_PROJECT_ID=your-gcp-project-id
-chmod +x infra/deploy.sh infra/destroy.sh
-./infra/deploy.sh
-```
-
-**Linux / macOS:**
-
-```bash
-export GCP_PROJECT_ID=your-gcp-project-id
 chmod +x infra/deploy.sh infra/destroy.sh
 ./infra/deploy.sh
 ```
@@ -211,7 +204,6 @@ The certificate is valid for 90 days from issuance. No renewal is needed for eva
 ## 6. Tear Down GCP Resources
 
 ```bash
-export GCP_PROJECT_ID=your-gcp-project-id
 ./infra/destroy.sh                  # deletes the VM only
 ./infra/destroy.sh --with-firewall  # deletes the VM and the firewall rule
 ```

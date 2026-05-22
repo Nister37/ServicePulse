@@ -24,6 +24,20 @@
 
 set -euo pipefail
 
+# ---- Resolve project root and load .env --------------------------------------
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROJECT_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+
+ENV_FILE="${PROJECT_ROOT}/.env"
+if [[ -f "${ENV_FILE}" ]]; then
+    # Export all variables defined in .env so they are available to this script.
+    set -a
+    # shellcheck source=/dev/null
+    source "${ENV_FILE}"
+    set +a
+fi
+
 # ---- Configuration -----------------------------------------------------------
 
 GCP_PROJECT_ID="${GCP_PROJECT_ID:?Error: GCP_PROJECT_ID is required. Export it before running this script.}"
@@ -38,9 +52,7 @@ NETWORK_TAG="pr-http-https"
 FREEDNS_UPDATE_URL="https://freedns.afraid.org/dynamic/update.php"
 FREEDNS_UPDATE_TOKENS="${FREEDNS_UPDATE_TOKENS:-T3JjcE1Vc09oaEFqb2FLdGtIZ3hEelkwOjI2MDA0OTYy}"
 
-# Resolve project root relative to this script's location (infra/../)
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PROJECT_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+# Resolve project folder name for remote path construction
 PROJECT_FOLDER="$(basename "${PROJECT_ROOT}")"
 REMOTE_APP_DIR="~/${PROJECT_FOLDER}"
 

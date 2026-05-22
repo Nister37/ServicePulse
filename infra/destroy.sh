@@ -9,11 +9,25 @@
 # Local ./caddy/data/ certificates are NOT touched.
 #
 # Usage:
-#   export GCP_PROJECT_ID=your-project-id
 #   ./infra/destroy.sh                  -- delete VM only
 #   ./infra/destroy.sh --with-firewall  -- delete VM and firewall rule
+#
+# GCP_PROJECT_ID is read from .env at the project root (or exported beforehand).
 
 set -euo pipefail
+
+# ---- Resolve project root and load .env --------------------------------------
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+PROJECT_ROOT="$(cd "${SCRIPT_DIR}/.." && pwd)"
+
+ENV_FILE="${PROJECT_ROOT}/.env"
+if [[ -f "${ENV_FILE}" ]]; then
+    set -a
+    # shellcheck source=/dev/null
+    source "${ENV_FILE}"
+    set +a
+fi
 
 # ---- Configuration -----------------------------------------------------------
 
