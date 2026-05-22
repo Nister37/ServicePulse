@@ -13,8 +13,9 @@ COPY src/ src/
 RUN mvn package
 
 # Stage 2 — runtime
-# Only the JRE and the packaged JAR — no source, no Maven, no test dependencies
-FROM eclipse-temurin:21-jre AS runtime
+# gcr.io/distroless/java21-debian12 contains only the JRE and its runtime dependencies.
+# No shell, no package manager, no OS utilities — minimal attack surface and smaller image.
+FROM gcr.io/distroless/java21-debian12 AS runtime
 
 WORKDIR /app
 
