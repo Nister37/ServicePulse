@@ -22,8 +22,10 @@ services:
       SPRING_DATASOURCE_URL: ${SPRING_DATASOURCE_URL}
       SPRING_DATASOURCE_USERNAME: ${SPRING_DATASOURCE_USERNAME}
       SPRING_DATASOURCE_PASSWORD: ${SPRING_DATASOURCE_PASSWORD}
+      REDIS_HOST: pr_redis
     depends_on:
       - pr_servicepulse_db
+      - pr_redis
     networks:
       - pr_network
 
@@ -38,6 +40,12 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     volumes:
       - pr_servicepulse_db_data:/var/lib/postgresql/data
+    networks:
+      - pr_network
+
+  pr_redis:
+    image: redis:7-alpine
+    container_name: pr_redis
     networks:
       - pr_network
 

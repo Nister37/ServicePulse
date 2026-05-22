@@ -4,6 +4,8 @@ import be.kdg.servicepulse.business.domain.CheckResult;
 import be.kdg.servicepulse.business.domain.MonitoredTarget;
 import be.kdg.servicepulse.repository.CheckResultRepository;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.cache.annotation.CacheEvict;
+import org.springframework.cache.annotation.Cacheable;
 import org.springframework.http.ResponseEntity;
 import org.springframework.stereotype.Service;
 import org.springframework.http.client.SimpleClientHttpRequestFactory;
@@ -41,6 +43,7 @@ public class CheckService {
         this.restClient = restClient;
     }
 
+    @CacheEvict(value = "checkResults", key = "#targetId")
     public CheckResult checkTarget(Long targetId) {
         MonitoredTarget target = monitoredTargetService.findById(targetId);
         CheckResult result = new CheckResult();
@@ -79,12 +82,16 @@ public class CheckService {
         return ResponseEntity.status(clientResponse.getStatusCode()).build();
     }
 
+    // checkTarget() is called internally here so its @CacheEvict does not fire via the proxy.
+    // Evicting all entries after the bulk check ensures consistency.
+    @CacheEvict(value = "checkResults", allEntries = true)
     public List<CheckResult> checkAllTargets() {
         return monitoredTargetService.findAll().stream()
                 .map(target -> checkTarget(target.getId()))
                 .toList();
     }
 
+    @Cacheable(value = "checkResults", key = "#targetId")
     public List<CheckResult> findResultsForTarget(Long targetId) {
         MonitoredTarget target = monitoredTargetService.findById(targetId);
         return checkResultRepository.findByTargetOrderByCheckedAtDesc(target);

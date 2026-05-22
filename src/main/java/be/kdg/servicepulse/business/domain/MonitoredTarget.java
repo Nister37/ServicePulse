@@ -1,6 +1,7 @@
 package be.kdg.servicepulse.business.domain;
 
 import be.kdg.servicepulse.business.enums.TargetType;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import jakarta.persistence.*;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
@@ -49,6 +50,7 @@ public class MonitoredTarget {
     @Column(nullable = false, updatable = false)
     private LocalDateTime createdAt;
 
+    @JsonIgnore
     @OneToMany(mappedBy = "target", cascade = CascadeType.ALL, orphanRemoval = true)
     private List<CheckResult> checkResults = new ArrayList<>();
 
