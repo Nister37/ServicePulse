@@ -1,0 +1,18 @@
+{
+	"sans": [
+		"adminer.pawel-ryfiak-infra3.mooo.com"
+	],
+	"issuer_data": {
+		"url": "https://acme-v02.api.letsencrypt.org/acme/cert/06cb34127dac162a6e20b12777c5836cc508",
+		"ca": "https://acme-v02.api.letsencrypt.org/directory",
+		"renewal_info": {
+			"suggestedWindow": {
+				"start": "2026-07-16T11:45:50Z",
+				"end": "2026-07-18T06:56:39Z"
+			},
+			"_uniqueIdentifier": "rkie3IcdRKBv2qLlYHQEeMKcAIA.Bss0En2sFipuILEnd8WDbMUI",
+			"_retryAfter": "2026-05-22T16:01:42.343423917Z",
+			"_selectedTime": "2026-07-17T22:48:08Z"
+		}
+	}
+}
