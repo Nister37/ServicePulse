@@ -29,6 +29,7 @@ The package structure under `be.kdg.servicepulse` is:
 | `controller.mvc` | `DashboardController`, `MonitoredTargetMvcController` | Server-side rendered Thymeleaf views |
 | `repository` | `MonitoredTargetRepository`, `CheckResultRepository` | Spring Data JPA repositories |
 | `exceptions` | `ResourceNotFoundException`, `ApiExceptionHandler` | HTTP error mapping for the REST layer |
+| `config` | `CacheConfig` | Redis cache configuration (TTL, JSON serialization) |
 
 The `controller` package is split into `api` and `mvc` sub-packages to keep REST and view controllers separate: REST controllers return JSON and are consumed programmatically; MVC controllers return Thymeleaf template names and are consumed by a browser.
 

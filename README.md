@@ -45,7 +45,7 @@ TLS certificates are committed to the repository in `./caddy/data/` and are load
 
 ## Live Deployment
 
-The application can be deployed to GCP with `./infra/deploy.sh`. The live URLs below are only reachable when the GCP VM is running (see [SETUP.md — Deploy to GCP](SETUP.md#4-deploy-to-gcp)).
+The same URLs work both on GCP (when the VM is running) and locally (when DNS resolves to `127.0.0.1` — the default resting state). Deploy to GCP with `./infra/deploy.sh`; see [SETUP.md](SETUP.md) for the full workflow.
 
 | URL | |
 |---|---|

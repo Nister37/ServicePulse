@@ -118,7 +118,7 @@ graph LR
         Deps --> SRC["src/"]
         SRC --> PKG["mvn package\ncompile + test + JAR"]
     end
-    subgraph runtime ["Stage 2: runtime (eclipse-temurin:21-jre)"]
+    subgraph runtime ["Stage 2: runtime (gcr.io/distroless/java21-debian12)"]
         JAR["app.jar"]
     end
     PKG -->|"COPY --from=builder"| JAR
@@ -219,7 +219,7 @@ This means the domain must resolve to the **actual VM IP** and port 80 must be p
 
 ### How TLS termination works
 
-"TLS termination" means Caddy is the single point where encrypted connections are decrypted. Browsers connect to Caddy on port 443 over HTTPS; Caddy forwards requests to the Spring Boot container over plain HTTP on the internal Docker network. The internal traffic never leaves the VM, so plain HTTP between Caddy and the app is safe.
+"TLS termination" means Caddy is the single point where the browser's encrypted connection is decrypted. Browsers connect to Caddy on port 443 over HTTPS using the Let's Encrypt certificate. Caddy then forwards requests to the Spring Boot container over HTTPS on the internal Docker network (port 8443, self-signed certificate). No traffic travels in plaintext anywhere in the stack — see [Internal TLS](#internal-tls) for details.
 
 ### Local evaluation
 
@@ -300,11 +300,11 @@ Pointing DNS back to `127.0.0.1` after certificate issuance allows a local brows
 
 GCP deployment is automated by `infra/deploy.sh`, and teardown is automated by `infra/destroy.sh`. Command-by-command usage lives in [SETUP.md](../SETUP.md#4-deploy-to-gcp); this section documents the script contract and infrastructure effects.
 
-Optional overrides:
+Both scripts source `.env` from the project root automatically (using `set -a; source .env; set +a`), so all variables below can be set there instead of exported manually.
 
 | Variable | Default | Description |
 |---|---|---|
-| `GCP_PROJECT_ID` | *(required)* | GCP project ID |
+| `GCP_PROJECT_ID` | *(required — set in `.env`)* | GCP project ID |
 | `GCP_ZONE` | `europe-west1-b` | Compute Engine zone (Belgium) |
 | `VM_NAME` | `pr-servicepulse-vm` | Name of the VM instance |
 | `FREEDNS_UPDATE_TOKENS` | configured in script | FreeDNS dynamic update token(s) copied from the Dynamic DNS page, comma or space separated |
@@ -350,7 +350,7 @@ Run the application:
 ./mvnw spring-boot:run
 ```
 
-The application is available at `http://localhost:8080/`.
+The application is available at `https://localhost:8443/` (self-signed certificate — browser will warn unless you accept it).
 
 Test commands are listed in [SETUP.md](../SETUP.md#7-running-tests). Tests use an in-memory H2 database and do not require a running PostgreSQL instance.
 
