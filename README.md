@@ -1,5 +1,13 @@
 # ServicePulse
 
+## Demonstration
+
+[![Watch the ServicePulse walkthrough](doc/demo/servicepulse-demo-v3-thumbnail.png)](doc/demo/servicepulse-demo-v3.mp4)
+
+[Watch the 2:29 demo](doc/demo/servicepulse-demo-v3.mp4) · [English captions](doc/demo/servicepulse-demo-v3.vtt)
+
+Register a readiness endpoint, observe a real HTTP 503 from an isolated upstream, and confirm recovery with a fresh check. The dashboard shows the latest result while PostgreSQL preserves the history.
+
 Spring Boot application that monitors HTTP endpoints, stores check results, and displays a live dashboard — deployed with Docker Compose behind Caddy on GCP.
 
 ## Tech Stack

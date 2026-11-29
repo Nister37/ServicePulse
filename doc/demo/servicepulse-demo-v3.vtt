@@ -1,0 +1,89 @@
+WEBVTT
+
+00:00:00.450 --> 00:00:06.398
+ServicePulse helps an operator tell whether an
+HTTP endpoint responds as expected.
+
+00:00:07.148 --> 00:00:13.607
+The dispatch team relies on a pickup readiness endpoint.
+An operator needs a repeatable way to check it.
+
+00:00:13.747 --> 00:00:19.237
+The operator adds a target and names it for
+the service the dispatch team recognizes.
+
+00:00:19.377 --> 00:00:26.036
+The target points to the readiness URL of a disposable
+dispatch service running alongside the monitor.
+
+00:00:26.176 --> 00:00:33.359
+The team expects HTTP 200. That value defines
+what counts as a successful check for this target.
+
+00:00:33.499 --> 00:00:39.713
+Saving creates a configuration record. The target
+and its measurements have separate lifecycles.
+
+00:00:39.854 --> 00:00:46.878
+The detail page shows the expected status and an empty
+history. Recording starts when the operator runs a check.
+
+00:00:47.018 --> 00:00:53.325
+Check One sends a real HTTP request. The
+first response establishes the baseline.
+
+00:00:53.465 --> 00:01:00.556
+The endpoint returns 200. ServicePulse stores the status,
+elapsed time, and whether it matched the expectation.
+
+00:01:01.812 --> 00:01:07.075
+The isolated dispatch endpoint begins returning
+503 Service Unavailable.
+
+00:01:07.829 --> 00:01:14.293
+The operator runs the same probe. The upstream
+answers with 503, and the check records a failure.
+
+00:01:14.433 --> 00:01:21.482
+Saving the check invalidates this target's cached history. The
+operator sees the new failure alongside the baseline.
+
+00:01:21.622 --> 00:01:28.543
+A target can have many past results. To summarize its
+current state, the dashboard reads only the latest check.
+
+00:01:28.683 --> 00:01:35.045
+One target has a failed latest check. The original
+success remains available in that target's history.
+
+00:01:36.287 --> 00:01:40.910
+The dispatch endpoint is ready again.
+The operator checks whether it has recovered.
+
+00:01:41.660 --> 00:01:49.046
+The same URL returns 200 again. The monitor records
+a new success against the original expected status.
+
+00:01:49.186 --> 00:01:55.186
+The latest check moves to the top. The failure
+remains visible between the baseline and recovery.
+
+00:01:55.326 --> 00:02:01.308
+Each row also records how long the request took,
+with a timestamp for when the check was saved.
+
+00:02:01.448 --> 00:02:07.224
+The team can review when a check passed, when it
+failed, and when a later check confirmed recovery.
+
+00:02:08.465 --> 00:02:14.307
+Spring Boot runs each probe. PostgreSQL stores results,
+and Redis caches the read paths.
+
+00:02:15.515 --> 00:02:20.615
+Manual checks came first. Tests, container deployment,
+and Redis caching followed.
+
+00:02:22.565 --> 00:02:28.500
+Caddy terminates TLS in the deployment.
+The app runs probes and stores each requested check.
